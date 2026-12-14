@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
-import { readJsonIfPresent, readGraphConfig } from './lib/config.mjs';
-import { createLocalEngine } from './lib/engine-local.mjs';
-import { auditDuplicates } from './lib/dups.mjs';
+import { readJsonIfPresent, readGraphConfig } from './config.mjs';
+import { createLocalEngine } from './engine-local.mjs';
+import { auditDuplicates } from './dups.mjs';
 import { fileURLToPath } from 'node:url';
 
 function parseArgs(argv) {

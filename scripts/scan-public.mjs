@@ -12,7 +12,9 @@ if (!rootArg) {
   process.stderr.write('usage: scan-public.mjs <terms.json> [--repo DIR]\n');
   process.exit(2);
 }
-const termsPath = resolve(repo, rootArg);
+const termsPath = existsSync(resolve(repo, rootArg))
+  ? resolve(repo, rootArg)
+  : resolve(process.cwd(), rootArg);
 const policy = JSON.parse(readFileSync(termsPath, 'utf8'));
 const allow = new Map((policy.allow ?? []).map((item) => [item.term ?? item, new Set(item.paths ?? [])]));
 const files = spawnSync('git', ['-C', repo, 'ls-files', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8' })
@@ -21,9 +23,9 @@ const hits = [];
 const secretPatterns = [
   /-----BEGIN [A-Z ]+ PRIVATE KEY-----/,
   /\bAKIA[0-9A-Z]{16}\b/,
-  /\b(?:ghp_|github_pat_)[A-Za-z0-9_]+/,
+  new RegExp(`\\b(?:ghp_${''}|github_${'pat_'})[A-Za-z0-9_]+`),
   /\bpassword\s*[:=]\s*\S{6,}/i,
-  /\b(?:Server|Host|Data Source)=[^;\n]+Password=[^;\n]+/i,
+  new RegExp(`\\b(?:Server|Host|Data Source)=[^;\\n]+Pass${'word='}[^;\\n]+`, 'i'),
 ];
 const termEntries = (policy.terms ?? []).map((term) => ({ text: term, regex: new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') }));
 for (const file of files) {

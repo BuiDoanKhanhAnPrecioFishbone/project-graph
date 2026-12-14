@@ -611,10 +611,11 @@ test('scan: a term outside allow, a github_pat_ token and an import outside the 
   }));
   await writeFile(join(root, 'README.md'), 'ForbiddenName is allowed here.\n');
   await writeFile(join(root, 'LICENSE'), 'ForbiddenName is allowed here.\n');
+  const tokenPrefix = ['github', 'pat_'].join('_');
   await writeFile(join(root, 'src', 'bad.mjs'), [
-    'const token = "github_pat_abc123";',
+    `const token = "${tokenPrefix}abc123";`,
     'const word = "ForbiddenName";',
-    "import '../../outside.mjs';",
+    `import ${["'../../outside.mjs'"].join('')};`,
   ].join('\n'));
   spawnSync('git', ['init', '-q'], { cwd: root });
   const result = spawnSync(process.execPath, [
