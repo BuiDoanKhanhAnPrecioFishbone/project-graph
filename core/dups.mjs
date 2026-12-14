@@ -14,9 +14,11 @@ function normalizedName(name) {
   return (stripped || value).toLowerCase();
 }
 
+const tokensOf = (value) => Array.isArray(value) ? value : String(value ?? '').split('\u0000').filter(Boolean);
+
 function jaccard(a = [], b = []) {
-  const left = new Set(a);
-  const right = new Set(b);
+  const left = new Set(tokensOf(a));
+  const right = new Set(tokensOf(b));
   if (!left.size && !right.size) return 1;
   let intersection = 0;
   for (const token of left) if (right.has(token)) intersection++;
@@ -108,7 +110,7 @@ export function auditDuplicates(all, config = {}, twins = { groups: [], distinct
   const symbols = all.filter((symbol) => eligible(symbol, config, [...(config.exclude ?? []), ...(dup.exclude ?? [])]));
   const tokenOwners = new Map();
   for (const symbol of symbols) {
-    for (const token of new Set(symbol.bodyTokens ?? [])) {
+    for (const token of new Set(tokensOf(symbol.bodyTokens))) {
       if (!tokenOwners.has(token)) tokenOwners.set(token, []);
       tokenOwners.get(token).push(symbol);
     }
@@ -119,7 +121,7 @@ export function auditDuplicates(all, config = {}, twins = { groups: [], distinct
   const pairs = [];
   for (const symbol of symbols) {
     const candidates = new Set();
-    for (const token of new Set(symbol.bodyTokens ?? [])) {
+    for (const token of new Set(tokensOf(symbol.bodyTokens))) {
       for (const other of rare.get(token) ?? []) candidates.add(other);
     }
     const symbolGroup = twinGroup(anchor(symbol), twins);

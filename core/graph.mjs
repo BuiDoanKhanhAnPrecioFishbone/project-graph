@@ -89,6 +89,7 @@ function buildTsEdges(facts, options, edges, unresolved) {
       addEdge(edges, { kind: 'IMPORTS', from: fact.filePath, to: targetFile, status: 'exact', line: item.line });
     }
     for (const site of fact.callSites ?? []) {
+      if (options.focusNames?.size && !options.focusNames.has(site.name)) continue;
       const source = sourceSymbol(fact, site.enclosing);
       if (!source) { unresolved.set(fact.filePath, (unresolved.get(fact.filePath) ?? 0) + 1); continue; }
       const from = anchorOf(source);
@@ -111,14 +112,26 @@ function buildTsEdges(facts, options, edges, unresolved) {
 }
 
 function buildCsEdges(facts, options, edges, unresolved) {
-  const byFile = factsByFile(facts);
-  const methods = facts.flatMap((fact) => fact.symbols.filter((symbol) => symbol.kind === 'Method')
-    .map((symbol) => ({ ...symbol, fact })));
+  const methods = [];
+  const methodsByType = new Map();
+  const methodsByFileType = new Map();
+  for (const fact of facts) {
+    for (const symbol of fact.symbols.filter((item) => item.kind === 'Method')) {
+      const method = { ...symbol, fact };
+      methods.push(method);
+      if (!methodsByType.has(method.className)) methodsByType.set(method.className, []);
+      methodsByType.get(method.className).push(method);
+      const key = `${fact.filePath}:${method.className}`;
+      if (!methodsByFileType.has(key)) methodsByFileType.set(key, []);
+      methodsByFileType.get(key).push(method);
+    }
+  }
   const registrations = options.registrations ?? facts.flatMap((fact) => fact.metadata?.registrations ?? []);
   const typeInfo = new Map(facts.flatMap((fact) => (fact.metadata?.types ?? []).map((type) => [`${fact.filePath}:${type.name}`, { ...type, fact }])));
-  const byType = (name) => methods.filter((method) => method.className === name);
+  const byType = (name) => methodsByType.get(name) ?? [];
   for (const fact of facts) {
     for (const site of fact.callSites ?? []) {
+      if (options.focusNames?.size && !options.focusNames.has(site.name)) continue;
       if (BCL_STATIC.has(site.name) || CS_NOISE.has(site.name)) continue;
       const source = sourceSymbol(fact, site.enclosing);
       if (!source) { unresolved.set(fact.filePath, (unresolved.get(fact.filePath) ?? 0) + 1); continue; }
@@ -132,8 +145,8 @@ function buildCsEdges(facts, options, edges, unresolved) {
       const iface = receiverType && baseName(receiverType);
       const impls = (registrations ?? []).filter((item) => baseName(item.iface) === iface && item.impl).map((item) => baseName(item.impl));
       if (impls.length) targets = [...new Set(impls)].flatMap((impl) => byType(impl).filter((method) => method.name === site.name));
-      if (!receiverType) targets = methods.filter((method) => method.fact.filePath === fact.filePath &&
-        method.className === source.className && method.name === site.name);
+      if (!receiverType) targets = (methodsByFileType.get(`${fact.filePath}:${source.className}`) ?? [])
+        .filter((method) => method.name === site.name);
       if (targets.length === 1) addEdge(edges, { kind: 'CALLS', from: anchorOf(source), to: anchorOf(targets[0]), status: 'exact', line: site.line });
       else if (targets.length > 1) for (const target of targets) addEdge(edges, { kind: 'CALLS', from: anchorOf(source), to: anchorOf(target), status: 'candidate', line: site.line });
       else unresolved.set(fact.filePath, (unresolved.get(fact.filePath) ?? 0) + 1);
@@ -141,12 +154,12 @@ function buildCsEdges(facts, options, edges, unresolved) {
   }
   for (const fact of facts) {
     for (const route of fact.symbols.filter((symbol) => symbol.kind === 'Route')) {
-      const target = methods.find((method) => method.fact.filePath === fact.filePath &&
-        `${method.className}.${method.name}` === route.handler);
+      const [className, methodName] = String(route.handler ?? '').split(/\.(?=[^.]+$)/);
+      const target = (methodsByFileType.get(`${fact.filePath}:${className}`) ?? [])
+        .find((method) => method.name === methodName);
       if (target) addEdge(edges, { kind: 'HANDLES', from: anchorOf(route), to: anchorOf(target), status: 'exact' });
     }
   }
-  void byFile;
 }
 
 export function buildProjectGraph(facts, options = {}) {
@@ -155,8 +168,9 @@ export function buildProjectGraph(facts, options = {}) {
   const unresolvedByFile = new Map(facts.map((fact) => [fact.filePath, 0]));
   const tsFacts = facts.filter((fact) => TS_EXTENSIONS.includes(extname(fact.filePath)));
   const csFacts = facts.filter((fact) => extname(fact.filePath) === '.cs');
-  buildTsEdges(tsFacts, { ...options, files }, edges, unresolvedByFile);
-  buildCsEdges(csFacts, options, edges, unresolvedByFile);
+  const focusNames = new Set((options.focusAnchors ?? []).map((anchor) => String(anchor).split('#').at(-1)?.split('.').at(-1)).filter(Boolean));
+  buildTsEdges(tsFacts, { ...options, files, focusNames }, edges, unresolvedByFile);
+  buildCsEdges(csFacts, { ...options, focusNames }, edges, unresolvedByFile);
   return { edges, unresolvedByFile };
 }
 

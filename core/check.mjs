@@ -34,7 +34,9 @@ export async function runCheck(options = {}) {
     const adapter = options.adapter ?? createLocalEngine({ root, config });
     let indexSummary = options.indexSummary ?? { files: 0, parsed: 0, cached: 0 };
     if (engine === 'local' && typeof adapter.index === 'function' && !options.noIndex) {
-      indexSummary = await adapter.index();
+      indexSummary = diff.changedFiles.length === 0 && typeof adapter.cacheSummary === 'function'
+        ? await adapter.cacheSummary()
+        : await adapter.index();
     }
     let indexSeconds = 0;
     if (engine !== 'local' && !options.noIndex) {
@@ -79,8 +81,10 @@ export async function runCheck(options = {}) {
       typeof adapter.allSymbols === 'function'
       ? findDuplicates(changed, await adapter.allSymbols(), config, twins, { reuse })
       : [];
-    const graph = options.graph ?? (typeof adapter.projectGraph === 'function' ? await adapter.projectGraph() : { edges: [] });
-    const completeSymbols = options.allSymbols ?? (typeof adapter.allSymbols === 'function' ? await adapter.allSymbols() : symbols);
+    const graph = options.graph ?? (changed.length > 0 && typeof adapter.projectGraph === 'function'
+      ? await adapter.projectGraph({ focusAnchors: [...new Set([...surface, ...internal].map((node) => node.anchor))] })
+      : { edges: [] });
+    const completeSymbols = options.allSymbols ?? (changed.length > 0 && typeof adapter.allSymbols === 'function' ? await adapter.allSymbols() : symbols);
     const completeSource = new Map(source);
     for (const symbol of completeSymbols) {
       if (!completeSource.has(symbol.filePath) && existsSync(join(root, symbol.filePath))) {

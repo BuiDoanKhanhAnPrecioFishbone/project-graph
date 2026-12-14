@@ -5,7 +5,7 @@ import { normalizeNewlines } from './lex.mjs';
 import { matchesGlob } from './config.mjs';
 import * as csharp from '../plugins/lang-csharp/index.mjs';
 import * as typescript from '../plugins/lang-ts/index.mjs';
-import { indexFiles } from './index-cache.mjs';
+import { cacheSummary, indexFiles } from './index-cache.mjs';
 
 const DEFAULT_PLUGINS = [csharp, typescript];
 const CODE_EXTENSIONS = [...new Set(DEFAULT_PLUGINS.flatMap((plugin) => plugin.extensions))];
@@ -67,10 +67,14 @@ export function createLocalEngine({ root = process.cwd(), config = {}, plugins =
     async index(files = allFiles()) {
       return index(files);
     },
+    async cacheSummary() {
+      const files = allFiles();
+      return cacheSummary(root, files, plugins) ?? index(files);
+    },
     get indexStats() { return indexStats; },
     get facts() { return facts; },
     async symbolsInFiles(files) {
-      if (!files.every((file) => facts.has(file))) await index(files);
+      if (!files.every((file) => facts.has(file))) await index(allFiles());
       return files.flatMap((file) => get(file));
     },
     // Every indexed function, for the duplicate scan and route anchors. Files in dup.exclude (generated code such as EF
@@ -100,10 +104,10 @@ export function createLocalEngine({ root = process.cwd(), config = {}, plugins =
         return full === name || symbol.name === name;
       }) };
     },
-    async projectGraph() {
+    async projectGraph(options = {}) {
       if (!facts.size) await index();
       const { buildProjectGraph } = await import('./graph.mjs');
-      return buildProjectGraph([...facts.entries()].map(([filePath, value]) => ({ ...value, filePath })), { root, files: new Set(facts.keys()) });
+      return buildProjectGraph([...facts.entries()].map(([filePath, value]) => ({ ...value, filePath })), { root, files: new Set(facts.keys()), ...options });
     },
   };
 }

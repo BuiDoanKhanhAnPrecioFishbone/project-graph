@@ -15,6 +15,33 @@ function emptyCache(plugins) {
   return { schema: CACHE_SCHEMA, plugins: Object.fromEntries(plugins.map((plugin) => [plugin.id, plugin.version ?? '1'])), files: {} };
 }
 
+function expandFacts(facts) {
+  if (!facts) return facts;
+  return {
+    ...facts,
+    symbols: (facts.symbols ?? []).map((symbol) => ({
+      ...symbol,
+      bodyTokens: typeof symbol.bodyTokens === 'string' ? symbol.bodyTokens.split('\u0000').filter(Boolean) : symbol.bodyTokens,
+    })),
+    imports: (facts.imports ?? []).map((item) => Array.isArray(item)
+      ? { imported: item[0], local: item[1], from: item[2], line: item[3] } : item),
+    callSites: (facts.callSites ?? []).map((item) => Array.isArray(item)
+      ? { enclosing: item[0], name: item[1], receiver: item[2], receiverType: item[3], line: item[4] } : item),
+  };
+}
+
+function compactFacts(facts) {
+  return {
+    ...facts,
+    symbols: (facts.symbols ?? []).map((symbol) => ({
+      ...symbol,
+      bodyTokens: Array.isArray(symbol.bodyTokens) ? symbol.bodyTokens.join('\u0000') : symbol.bodyTokens,
+    })),
+    imports: (facts.imports ?? []).map((item) => [item.imported, item.local, item.from, item.line]),
+    callSites: (facts.callSites ?? []).map((item) => [item.enclosing, item.name, item.receiver ?? null, item.receiverType ?? null, item.line]),
+  };
+}
+
 export function readIndexCache(root, plugins) {
   const path = cachePath(root);
   if (!existsSync(path)) return emptyCache(plugins);
@@ -50,7 +77,7 @@ export function indexFiles({ root, files, plugins, read, sanitizeFn }) {
     const hash = contentHash(raw);
     const previous = cache.files[rel];
     if (previous?.hash === hash && previous.plugin === plugin.id && previous.facts) {
-      facts.set(rel, previous.facts);
+      facts.set(rel, expandFacts(previous.facts));
       next.files[rel] = previous;
       cached++;
       continue;
@@ -58,13 +85,30 @@ export function indexFiles({ root, files, plugins, read, sanitizeFn }) {
     const parsedFacts = typeof plugin.facts === 'function'
       ? plugin.facts(rel, raw, sanitizeFn)
       : { symbols: plugin.symbols(rel, raw, sanitizeFn), imports: [], callSites: [] };
-    const entry = { hash, plugin: plugin.id, facts: parsedFacts };
+    const entry = { hash, plugin: plugin.id, facts: compactFacts(parsedFacts) };
     next.files[rel] = entry;
     facts.set(rel, parsedFacts);
     parsed++;
   }
+
   writeIndexCache(root, next);
   return { facts, stats: { files: files.length, parsed, cached } };
+}
+
+export function cacheSummary(root, files, plugins) {
+  const path = cachePath(root);
+  if (!existsSync(path)) return null;
+  try {
+    const raw = readFileSync(path, 'utf8');
+    if (!raw.startsWith(`{\n  "schema": ${CACHE_SCHEMA}`)) return null;
+    for (const plugin of plugins) {
+      if (!raw.includes(`"${plugin.id}": "${plugin.version ?? '1'}"`)) return null;
+    }
+    const cached = (raw.match(/"hash"\s*:/g) ?? []).length;
+    return cached === files.length ? { files: files.length, parsed: 0, cached } : null;
+  } catch {
+    return null;
+  }
 }
 
 export { cachePath };
