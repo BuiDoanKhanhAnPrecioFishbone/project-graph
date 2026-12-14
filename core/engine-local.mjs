@@ -85,9 +85,9 @@ export function createLocalEngine({ root = process.cwd(), config = {}, plugins =
     async allSymbols(options = {}) {
       // Test files are never duplicate candidates and hold no routes, so they are not read either.
       const skip = [...(config.dup?.exclude ?? []), ...(config.testGlobs ?? [])];
-      if (options.duplicate) {
+      if (options.duplicate || options.snapshot) {
         const cached = duplicateSymbols ?? (duplicateSymbols = readDuplicateSymbols(root, plugins));
-        if (cached) return cached.filter((symbol) => !matchesGlob(symbol.filePath, skip));
+        if (cached || options.snapshot) return (cached ?? []).filter((symbol) => !matchesGlob(symbol.filePath, skip));
       }
       const files = allFiles();
       if (files.some((file) => !facts.has(file)) || indexMode !== 'symbols') await index(files, 'symbols');

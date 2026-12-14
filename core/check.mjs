@@ -84,7 +84,7 @@ export async function runCheck(options = {}) {
     const graph = options.graph ?? (changed.some((node) => node.change === 'modified') && typeof adapter.projectGraph === 'function'
       ? await adapter.projectGraph({ focusAnchors: [...new Set([...surface, ...internal].map((node) => node.anchor))] })
       : { edges: [] });
-    const completeSymbols = options.allSymbols ?? (changed.length > 0 && typeof adapter.allSymbols === 'function' ? await adapter.allSymbols() : symbols);
+    const completeSymbols = options.allSymbols ?? symbols;
     const completeSource = new Map(source);
     for (const symbol of completeSymbols) {
       if (!completeSource.has(symbol.filePath) && existsSync(join(root, symbol.filePath))) {
@@ -95,6 +95,16 @@ export async function runCheck(options = {}) {
     for (const anchor of options.changedAnchors ?? []) changedSet.add(anchor);
     const completeSurface = new Set(completeSymbols.map((symbol) => surfaceNode(symbol, completeSource, config))
       .filter((node) => node.surface).map((node) => node.anchor));
+    const isSurfaceCaller = (anchor) => {
+      const route = /^([A-Za-z]+)\s+/.test(anchor);
+      if (route) return true;
+      const [filePath, name] = anchor.split('#');
+      if (!filePath || !name || !existsSync(join(root, filePath))) return false;
+      const raw = readFileSync(join(root, filePath), 'utf8');
+      const member = name.split('.').at(-1);
+      if (filePath.endsWith('.cs')) return new RegExp(`\\bpublic\\b[^\\n{;]*\\b${member}\\s*\\(`).test(raw);
+      return new RegExp(`\\bexport\\s+(?:async\\s+)?(?:function|const|class|interface|type)\\s+${member}\\b`).test(raw);
+    };
     const incoming = new Map();
     for (const edge of graph.edges ?? []) {
       if (edge.kind !== 'CALLS') continue;
@@ -108,7 +118,7 @@ export async function runCheck(options = {}) {
       node.callers = edges.map((edge) => ({ anchor: edge.from, status: edge.status, line: edge.line }));
       if (!node.surface) {
         const unchangedSurface = [...new Set(edges.map((edge) => edge.from))]
-          .filter((anchor) => !changedSet.has(anchor) && completeSurface.has(anchor));
+          .filter((anchor) => !changedSet.has(anchor) && (completeSurface.has(anchor) || isSurfaceCaller(anchor)));
         if (unchangedSurface.length) callerWarnings.push(
           `caller not reviewed: ${node.anchor} is called by ${unchangedSurface.length} unchanged surface nodes`,
         );
