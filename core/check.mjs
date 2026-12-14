@@ -131,9 +131,7 @@ export async function runCheck(options = {}) {
       diff,
       changed: diff.changedFiles,
       changedSymbols: changed,
-      config: duplicateItems.length && changed.length > 0 && changed.every((symbol) => symbol.change === 'added')
-        ? { ...config, plugins: [] }
-        : config,
+      config,
       plan,
       step: options.step,
     });

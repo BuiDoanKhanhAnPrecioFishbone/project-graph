@@ -770,6 +770,31 @@ test('cache: cacheSummary counts changed files as parsed', async () => {
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('check: configured plugins still run when an added duplicate is found', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graph-plugin-duplicate-'));
+  try {
+    await mkdir(join(root, '.graph'), { recursive: true });
+    await writeFile(join(root, '.graph', 'graph.json'), JSON.stringify({
+      engine: 'local', codeExtensions: ['.ts'], exclude: [], testGlobs: [], pageGlobs: [],
+      dup: { minLines: 4, bodyThreshold: 0.75, nameBodyThreshold: 0.45 },
+      plugins: [{ id: 'gate', module: 'gate.mjs', when: ['src/**'] }],
+    }));
+    await mkdir(join(root, 'src'), { recursive: true });
+    const body = (name) => `export function ${name}() {\n  const value = 1;\n  return value;\n}\n`;
+    await writeFile(join(root, 'src', 'a.ts'), body('original'));
+    await writeFile(join(root, 'gate.mjs'), 'export async function run() { return { exitCode: 1, lines: ["gate ran"] }; }\n');
+    spawnSync('git', ['init', '-q'], { cwd: root });
+    spawnSync('git', ['config', 'user.email', 'test@example.com'], { cwd: root });
+    spawnSync('git', ['config', 'user.name', 'Test'], { cwd: root });
+    spawnSync('git', ['add', '.'], { cwd: root });
+    spawnSync('git', ['commit', '-qm', 'base'], { cwd: root });
+    await writeFile(join(root, 'src', 'b.ts'), body('copy'));
+    const config = JSON.parse(await (await import('node:fs/promises')).readFile(join(root, '.graph', 'graph.json'), 'utf8'));
+    const result = await runCheck({ root, base: 'HEAD', config });
+    assert.match(result.pluginLines.join('\n'), /gate ran/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('imports: relative, index and tsconfig paths alias resolve; a bare package is not an edge', async () => {
   const facts = [
     { filePath: 'src/a.ts', symbols: [{ name: 'a', kind: 'Function', filePath: 'src/a.ts' }], imports: [
