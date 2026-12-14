@@ -14,7 +14,7 @@ function normalizedName(name) {
   return (stripped || value).toLowerCase();
 }
 
-const tokensOf = (value) => Array.isArray(value) ? value : String(value ?? '').split('\u0000').filter(Boolean);
+const tokensOf = (value) => Array.isArray(value) ? value : value instanceof Set ? [...value] : String(value ?? '').split('\u0000').filter(Boolean);
 
 function jaccard(a = [], b = []) {
   const left = new Set(tokensOf(a));
@@ -68,16 +68,20 @@ export function findDuplicates(changed, all, config = {}, twins = { groups: [], 
   const excluded = [...(config.exclude ?? []), ...(dup.exclude ?? [])];
   const candidates = [];
   const existing = all.filter((symbol) => eligible(symbol, config, excluded));
+  const tokenSets = new Map(existing.map((symbol) => [symbol, new Set(tokensOf(symbol.bodyTokens))]));
   for (const current of changed.filter((symbol) =>
     (symbol.change == null || symbol.change === 'added') && eligible(symbol, config, excluded))) {
     const currentAnchor = anchor(current);
+    const currentTokens = new Set(tokensOf(current.bodyTokens));
     for (const other of existing) {
       if (currentAnchor === anchor(other)) continue;
       if (current.filePath === other.filePath && current.name === other.name) continue;
       if (isDistinct(current, other, twins)) continue;
-      const match = candidate(current, other, dup);
+      const body = jaccard(currentTokens, tokenSets.get(other));
+      const sameName = normalizedName(current.name) === normalizedName(other.name);
+      const match = body < dup.bodyThreshold && !(sameName && body >= dup.nameBodyThreshold)
+        ? null : { body, name: sameName };
       if (!match) continue;
-      const { body, name: sameName } = match;
       const group = twinGroup(anchor(other), twins);
       const currentGroup = twinGroup(currentAnchor, twins);
       if (group && currentGroup?.id === group.id) continue;
@@ -85,8 +89,8 @@ export function findDuplicates(changed, all, config = {}, twins = { groups: [], 
       candidates.push({
         newAnchor: currentAnchor,
         existingAnchor: anchor(other),
-        body,
-        name: sameName,
+        body: match.body,
+        name: match.name,
         suggestion: suggestGroup ? `add ${currentAnchor} to twin group ${group.id}` : '',
         note: plan?.reuse?.some((reuse) => reuse === anchor(other)) ? 'plan said reuse it' : '',
       });

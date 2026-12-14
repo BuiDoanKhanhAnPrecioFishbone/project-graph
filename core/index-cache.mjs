@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { gzipSync, gunzipSync } from 'node:zlib';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizeNewlines } from './lex.mjs';
@@ -12,16 +13,34 @@ export function contentHash(raw) {
 }
 
 function emptyCache(plugins) {
-  return { schema: CACHE_SCHEMA, plugins: Object.fromEntries(plugins.map((plugin) => [plugin.id, plugin.version ?? '1'])), files: {} };
+  return { schema: CACHE_SCHEMA, plugins: Object.fromEntries(plugins.map((plugin) => [plugin.id, plugin.version ?? '1'])), tokens: [], duplicateSymbols: null, files: {} };
 }
 
-function expandFacts(facts) {
+function unpack(value) {
+  try { return JSON.parse(gunzipSync(Buffer.from(value, 'base64')).toString('utf8')); } catch { return null; }
+}
+
+function expandFacts(facts, tokenTable = [], mode = 'all') {
+  if (typeof facts === 'string') facts = unpack(facts);
+  if (!facts) return null;
+  if (typeof facts.symbols === 'string') {
+    const symbols = unpack(facts.symbols);
+    if (!symbols) return null;
+    if (mode === 'symbols') return { symbols };
+    const imports = unpack(facts.imports) ?? [];
+    const callSites = unpack(facts.callSites) ?? [];
+    facts = { ...facts, symbols, imports, callSites };
+  }
   if (!facts) return facts;
   return {
     ...facts,
     symbols: (facts.symbols ?? []).map((symbol) => ({
       ...symbol,
-      bodyTokens: typeof symbol.bodyTokens === 'string' ? symbol.bodyTokens.split('\u0000').filter(Boolean) : symbol.bodyTokens,
+      bodyTokens: typeof symbol.bodyTokens === 'string'
+        ? symbol.bodyTokens.split('\u0000').filter(Boolean)
+        : ((symbol.bodyTokens ?? []).every((token) => typeof token === 'number') && tokenTable.length
+          ? symbol.bodyTokens.map((token) => tokenTable[token]).filter(Boolean)
+          : symbol.bodyTokens),
     })),
     imports: (facts.imports ?? []).map((item) => Array.isArray(item)
       ? { imported: item[0], local: item[1], from: item[2], line: item[3] } : item),
@@ -30,15 +49,12 @@ function expandFacts(facts) {
   };
 }
 
-function compactFacts(facts) {
+function compactFacts(facts, tokenId) {
   return {
-    ...facts,
-    symbols: (facts.symbols ?? []).map((symbol) => ({
-      ...symbol,
-      bodyTokens: Array.isArray(symbol.bodyTokens) ? symbol.bodyTokens.join('\u0000') : symbol.bodyTokens,
-    })),
-    imports: (facts.imports ?? []).map((item) => [item.imported, item.local, item.from, item.line]),
-    callSites: (facts.callSites ?? []).map((item) => [item.enclosing, item.name, item.receiver ?? null, item.receiverType ?? null, item.line]),
+    symbols: gzipSync(JSON.stringify(facts.symbols ?? [])).toString('base64'),
+    imports: gzipSync(JSON.stringify((facts.imports ?? []).map((item) => [item.imported, item.local, item.from, item.line]))).toString('base64'),
+    callSites: gzipSync(JSON.stringify((facts.callSites ?? []).map((item) => [item.enclosing, item.name, item.receiver ?? null, item.receiverType ?? null, item.line]))).toString('base64'),
+    metadata: facts.metadata,
   };
 }
 
@@ -64,9 +80,15 @@ export function writeIndexCache(root, cache) {
   renameSync(temp, path);
 }
 
-export function indexFiles({ root, files, plugins, read, sanitizeFn }) {
+export function indexFiles({ root, files, plugins, read, sanitizeFn, mode = 'all' }) {
   const cache = readIndexCache(root, plugins);
   const next = emptyCache(plugins);
+  next.duplicateSymbols = cache.duplicateSymbols ?? null;
+  const cachedFiles = Object.keys(cache.files);
+  const fullIndex = mode === 'all' && (
+    cachedFiles.length === 0 || (files.length === cachedFiles.length && files.every((file) => cache.files[file]))
+  );
+  if (!fullIndex) next.files = { ...cache.files };
   const facts = new Map();
   let parsed = 0;
   let cached = 0;
@@ -77,10 +99,13 @@ export function indexFiles({ root, files, plugins, read, sanitizeFn }) {
     const hash = contentHash(raw);
     const previous = cache.files[rel];
     if (previous?.hash === hash && previous.plugin === plugin.id && previous.facts) {
-      facts.set(rel, expandFacts(previous.facts));
-      next.files[rel] = previous;
-      cached++;
-      continue;
+      const expanded = expandFacts(previous.facts, cache.tokens, mode);
+      if (expanded) {
+        facts.set(rel, expanded);
+        next.files[rel] = previous;
+        cached++;
+        continue;
+      }
     }
     const parsedFacts = typeof plugin.facts === 'function'
       ? plugin.facts(rel, raw, sanitizeFn)
@@ -90,9 +115,18 @@ export function indexFiles({ root, files, plugins, read, sanitizeFn }) {
     facts.set(rel, parsedFacts);
     parsed++;
   }
-
+  if (fullIndex && mode === 'all') {
+    const all = [...facts.values()].flatMap((fact) => fact.symbols ?? []);
+    next.duplicateSymbols = gzipSync(JSON.stringify(all)).toString('base64');
+  }
   writeIndexCache(root, next);
   return { facts, stats: { files: files.length, parsed, cached } };
+}
+
+export function readDuplicateSymbols(root, plugins) {
+  const cache = readIndexCache(root, plugins);
+  if (!cache.duplicateSymbols) return null;
+  try { return JSON.parse(gunzipSync(Buffer.from(cache.duplicateSymbols, 'base64')).toString('utf8')); } catch { return null; }
 }
 
 export function cacheSummary(root, files, plugins) {

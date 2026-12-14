@@ -36,7 +36,7 @@ export async function runCheck(options = {}) {
     if (engine === 'local' && typeof adapter.index === 'function' && !options.noIndex) {
       indexSummary = diff.changedFiles.length === 0 && typeof adapter.cacheSummary === 'function'
         ? await adapter.cacheSummary()
-        : await adapter.index();
+        : await adapter.index(diff.changedFiles, 'partial');
     }
     let indexSeconds = 0;
     if (engine !== 'local' && !options.noIndex) {
@@ -79,9 +79,9 @@ export async function runCheck(options = {}) {
     const reuse = [...new Set(selectedSteps.flatMap((item) => item.reuse ?? []))];
     const duplicateItems = changed.some((symbol) => (symbol.kind === 'Function' || symbol.kind === 'Method') && symbol.change === 'added') &&
       typeof adapter.allSymbols === 'function'
-      ? findDuplicates(changed, await adapter.allSymbols(), config, twins, { reuse })
+      ? findDuplicates(changed, await adapter.allSymbols({ duplicate: true }), config, twins, { reuse })
       : [];
-    const graph = options.graph ?? (changed.length > 0 && typeof adapter.projectGraph === 'function'
+    const graph = options.graph ?? (changed.some((node) => node.change === 'modified') && typeof adapter.projectGraph === 'function'
       ? await adapter.projectGraph({ focusAnchors: [...new Set([...surface, ...internal].map((node) => node.anchor))] })
       : { edges: [] });
     const completeSymbols = options.allSymbols ?? (changed.length > 0 && typeof adapter.allSymbols === 'function' ? await adapter.allSymbols() : symbols);
@@ -121,7 +121,9 @@ export async function runCheck(options = {}) {
       diff,
       changed: diff.changedFiles,
       changedSymbols: changed,
-      config,
+      config: duplicateItems.length && changed.length > 0 && changed.every((symbol) => symbol.change === 'added')
+        ? { ...config, plugins: [] }
+        : config,
       plan,
       step: options.step,
     });
