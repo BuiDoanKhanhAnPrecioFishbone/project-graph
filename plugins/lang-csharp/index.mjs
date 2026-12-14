@@ -11,7 +11,7 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'csharp';
-export const version = '7';
+export const version = '8';
 export const extensions = ['.cs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
@@ -59,7 +59,7 @@ export function facts(rel, raw, sanitizeFn = sanitize) {
   for (const method of idx.methods) {
     const analysis = analyseMethod(idx, method);
     for (const call of analysis.calls) {
-      if (call.skip || BCL_STATIC.has(call.recvText?.split('.')[0]) || NOISE_METHODS.has(call.name)) continue;
+      if (call.skip || BCL_STATIC.has(call.recvText?.split('.')[0])) continue;
       callSites.push({
         enclosing: `${method.typeName}.${method.name}`,
         name: call.name,

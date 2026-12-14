@@ -115,12 +115,19 @@ function buildCsEdges(facts, options, edges, unresolved) {
   const methods = [];
   const methodsByType = new Map();
   const methodsByFileType = new Map();
+  const methodsByName = new Map();
+  const methodsByFileName = new Map();
   for (const fact of facts) {
     for (const symbol of fact.symbols.filter((item) => item.kind === 'Method')) {
       const method = { ...symbol, fact };
       methods.push(method);
       if (!methodsByType.has(method.className)) methodsByType.set(method.className, []);
       methodsByType.get(method.className).push(method);
+      if (!methodsByName.has(method.name)) methodsByName.set(method.name, []);
+      methodsByName.get(method.name).push(method);
+      const fileNameKey = `${fact.filePath}:${method.name}`;
+      if (!methodsByFileName.has(fileNameKey)) methodsByFileName.set(fileNameKey, []);
+      methodsByFileName.get(fileNameKey).push(method);
       const key = `${fact.filePath}:${method.className}`;
       if (!methodsByFileType.has(key)) methodsByFileType.set(key, []);
       methodsByFileType.get(key).push(method);
@@ -132,7 +139,8 @@ function buildCsEdges(facts, options, edges, unresolved) {
   for (const fact of facts) {
     for (const site of fact.callSites ?? []) {
       if (options.focusNames?.size && !options.focusNames.has(site.name)) continue;
-      if (BCL_STATIC.has(site.name) || CS_NOISE.has(site.name)) continue;
+      if (BCL_STATIC.has(site.receiver?.split('.')[0]) || BCL_STATIC.has(baseName(site.receiverType)) ||
+        BCL_STATIC.has(site.name)) continue;
       const source = sourceSymbol(fact, site.enclosing);
       if (!source) { unresolved.set(fact.filePath, (unresolved.get(fact.filePath) ?? 0) + 1); continue; }
       const sourceType = typeInfo.get(`${fact.filePath}:${source.className}`);
@@ -147,6 +155,21 @@ function buildCsEdges(facts, options, edges, unresolved) {
       if (impls.length) targets = [...new Set(impls)].flatMap((impl) => byType(impl).filter((method) => method.name === site.name));
       if (!receiverType) targets = (methodsByFileType.get(`${fact.filePath}:${source.className}`) ?? [])
         .filter((method) => method.name === site.name);
+      if (targets.length === 0 && site.receiver) {
+        targets = (methodsByType.get(baseName(site.receiver)) ?? [])
+          .filter((method) => method.name === site.name);
+      }
+      if (targets.length === 0 && site.receiver) {
+        targets = methodsByFileName.get(`${fact.filePath}:${site.name}`) ?? [];
+      }
+      if (targets.length === 0) {
+        const unique = methodsByName.get(site.name) ?? [];
+        if (unique.length === 1) targets = unique;
+        else if (site.receiver === 'this') {
+          const extensions = unique.filter((method) => method.className?.endsWith('Extensions'));
+          if (extensions.length === 1) targets = extensions;
+        }
+      }
       if (targets.length === 1) addEdge(edges, { kind: 'CALLS', from: anchorOf(source), to: anchorOf(targets[0]), status: 'exact', line: site.line });
       else if (targets.length > 1) for (const target of targets) addEdge(edges, { kind: 'CALLS', from: anchorOf(source), to: anchorOf(target), status: 'candidate', line: site.line });
       else unresolved.set(fact.filePath, (unresolved.get(fact.filePath) ?? 0) + 1);
