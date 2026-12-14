@@ -1,0 +1,80 @@
+#!/usr/bin/env node
+
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createProbeKit } from './probe-kit.mjs';
+
+const PRODUCT_ROOT = join(fileURLToPath(new URL('..', import.meta.url)));
+
+function command(name, args, cwd) {
+  return spawnSync(name, args, { cwd, encoding: 'utf8', windowsHide: true });
+}
+
+async function clone(root) {
+  const dir = await mkdtemp(join(tmpdir(), 'project-graph-probe-'));
+  const result = command('git', ['clone', '--quiet', '--no-hardlinks', root, dir], process.cwd());
+  if (result.status !== 0) throw new Error(result.stderr || 'git clone failed');
+  return dir;
+}
+
+function parseArgs(argv) {
+  const args = { only: null, verbose: false };
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--root') args.root = argv[++i];
+    else if (argv[i] === '--only') args.only = new Set(argv[++i].split(',').map((item) => item.trim()).filter(Boolean));
+    else if (argv[i] === '--verbose') args.verbose = true;
+    else throw new Error(`unknown argument ${argv[i]}`);
+  }
+  return args;
+}
+
+async function runOne(root, probe, verbose) {
+  let cloneRoot;
+  try {
+    cloneRoot = await clone(root);
+    await probe.edit(cloneRoot, createProbeKit());
+    const result = command(process.execPath, [
+      join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'check', '--root', cloneRoot, '--base', 'HEAD', ...(probe.args ?? []),
+    ], PRODUCT_ROOT);
+    const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
+    const summary = output.split(/\r?\n/)[0] ?? '';
+    const duration = Number(/· ([\d.]+) s$/.exec(summary)?.[1]);
+    const expected = (probe.expect ?? []).every((pattern) => new RegExp(pattern).test(output));
+    const forbidden = (probe.notExpect ?? []).some((pattern) => new RegExp(pattern).test(output));
+    const ok = result.status === (probe.exit ?? 1) && expected && !forbidden &&
+      (probe.maxSeconds == null || (Number.isFinite(duration) && duration < probe.maxSeconds));
+    if (!ok) {
+      process.stdout.write(`FAIL ${probe.name}: expected exit ${probe.exit ?? 1}, got ${result.status}\n${output}\n`);
+      return false;
+    }
+    process.stdout.write(`PASS ${probe.name} (check ${duration} s)\n`);
+    if (verbose) process.stdout.write(`${output}\n`);
+    return true;
+  } catch (error) {
+    process.stdout.write(`FAIL ${probe.name}: ${error instanceof Error ? error.message : String(error)}\n`);
+    return false;
+  } finally {
+    if (cloneRoot) await rm(cloneRoot, { recursive: true, force: true });
+  }
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const args = parseArgs(argv);
+  const root = args.root ?? process.cwd();
+  const module = await import(pathToFileURL(join(root, '.graph', 'probes.mjs')).href);
+  const probes = (module.default ?? []).filter((probe) => !args.only || args.only.has(probe.name) || args.only.has(probe.name.split(/\s+/)[0]));
+  let passed = 0;
+  for (const probe of probes) if (await runOne(root, probe, args.verbose)) passed++;
+  process.stdout.write(`probes: ${passed}/${probes.length} pass\n`);
+  return passed === probes.length ? 0 : 1;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main().then((code) => { process.exitCode = code; }).catch((error) => {
+    process.stderr.write(`${error.stack ?? error}\n`);
+    process.exitCode = 2;
+  });
+}

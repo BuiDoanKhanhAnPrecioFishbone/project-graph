@@ -1,0 +1,12 @@
+diff --git a/added.ts b/added.ts
+@@ -2,0 +2,2 @@
++export const added = true;
++export const alsoAdded = true;
+diff --git a/changed.ts b/changed.ts
+@@ -4,2 +4,2 @@
+-old();
++new();
+diff --git a/deleted.ts b/deleted.ts
+deleted file mode 100644
+@@ -1,2 +0,0 @@
+-gone();

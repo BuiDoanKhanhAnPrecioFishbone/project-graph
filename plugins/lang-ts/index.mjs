@@ -1,0 +1,263 @@
+// TypeScript reader for the flow-graph extractor (regex + brace matching; no TypeScript compiler, no new dependency).
+//
+// It reads two kinds of code and nothing else:
+//   1. API client wrappers: `export const ordersApi = { name: async (...) => { fetch(`${getApiBaseUrl()}/api/...`) } }`
+//   2. UI functions named by the overlay (a function declaration or a `const name = ... =>`), and the imports of their file.
+// The whole UI is never crawled. Dynamic URLs and non-literal fetch targets are returned as unresolved, not guessed.
+
+import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
+
+export const id = 'ts';
+export const extensions = ['.ts', '.tsx', '.js', '.mjs'];
+
+const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
+const bodyTokens = (safe, start, end) => tokens(safe.slice(start, end));
+
+function lineAt(raw, offset) {
+  let line = 1;
+  for (let i = 0; i < offset; i++) if (raw[i] === '\n') line++;
+  return line;
+}
+
+function typeSymbols(rel, raw, safe) {
+  const symbols = [];
+  const typeRe = /(?:^|\n)\s*export\s+(?:(abstract)\s+)?(class|interface|type|enum)\s+([A-Za-z_$][\w$]*)/g;
+  for (const match of safe.matchAll(typeRe)) {
+    const name = match[3];
+    const start = match.index + match[0].lastIndexOf(match[2] ?? match[3]);
+    const open = safe.indexOf('{', start);
+    const end = open >= 0 ? safe.indexOf('}', open) + 1 : raw.length;
+    const kind = match[2] === 'class' ? 'Class' : 'Interface';
+    const startLine = lineAt(raw, start);
+    const endLine = lineAt(raw, end);
+    symbols.push({ name, kind, filePath: rel, startLine, endLine, lines: endLine - startLine + 1, bodyTokens: bodyTokens(safe, start, end) });
+  }
+  return symbols;
+}
+
+export function symbols(rel, raw, sanitizeFn = sanitize) {
+  const safe = sanitizeFn(raw, 'ts');
+  const idx = indexTs(rel, raw);
+  const lines = raw.split('\n');
+  const result = typeSymbols(rel, raw, safe);
+  for (const fn of idx.functions) {
+    const escapedName = fn.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const declaration = new RegExp(`(?:^|\\n)\\s*(?:export\\s+)?(?:async\\s+)?(?:function\\s+${escapedName}\\b|const\\s+${escapedName}\\s*=)`).exec(raw);
+    const declarationOffset = declaration ? declaration.index + declaration[0].lastIndexOf(fn.name) : fn.body?.[0] ?? 0;
+    const startLine = lineAt(raw, declarationOffset);
+    const definition = lines[startLine - 1] ?? '';
+    if (/^\s*(?:export\s+)?const\s+\w+\s*=/.test(definition) && !definition.includes('=>')) continue;
+    const start = fn.body?.[0] ?? 0;
+    let end = fn.body?.[1] ?? raw.length;
+    if (/^\s*(?:export\s+)?const\s+\w+\s*=/.test(definition) && raw[end - 1] !== '}') {
+      const semicolon = raw.indexOf(';', end);
+      if (semicolon >= 0) end = semicolon + 1;
+    }
+    const endLine = lineAt(raw, end);
+    result.push({
+      name: fn.name, kind: 'Function', filePath: rel, startLine, endLine,
+      lines: endLine - startLine + 1,
+      isExported: /^\s*export\b/.test(definition) || new RegExp(`\\bexport\\s*\\{[^}]*\\b${fn.name}\\b`).test(raw),
+      bodyTokens: bodyTokens(safe, start, end),
+    });
+  }
+  for (const object of idx.objects) {
+    for (const member of object.members) {
+      result.push({
+        name: member.name, kind: 'Method', className: object.name, filePath: rel,
+        startLine: member.line, endLine: member.endLine, lines: member.endLine - member.line + 1,
+        bodyTokens: bodyTokens(safe, member.pos, member.end),
+      });
+    }
+  }
+  return result;
+}
+
+const QUERY_VARS = new Set(['qs', 'query', 'search', 'params', 'qstr']);
+
+export function indexTs(rel, raw) {
+  const F = indexFile(rel, raw, 'ts');
+  const code = F.code;
+  const objects = [];
+  for (const m of code.matchAll(/export\s+const\s+([A-Za-z_$][\w$]*)\s*=\s*\{/g)) {
+    const open = m.index + m[0].length - 1;
+    const close = F.braceMatch[open];
+    if (close < 0) continue;
+    const objDepth = F.depth[open];
+    const found = [];
+    // Members of these objects are indented exactly two spaces (prettier layout). Parameter names inside a
+    // multi-line signature are indented deeper, so they are excluded.
+    for (const mm of code.slice(open + 1, close).matchAll(/(?:^|\n)( *)([A-Za-z_$][\w$]*)\s*:/g)) {
+      if (mm[1].length !== 2) continue;
+      const pos = open + 1 + mm.index + mm[0].lastIndexOf(mm[2]);
+      if (F.depth[pos] === objDepth + 1) found.push({ name: mm[2], pos });
+    }
+    const members = found.map((f, i) => {
+      const end = i + 1 < found.length ? found[i + 1].pos : close;
+      return { name: f.name, pos: f.pos, end, line: F.lineOf(f.pos), endLine: F.lineOf(end) };
+    });
+    objects.push({ name: m[1], file: rel, line: F.lineOf(m.index), endLine: F.lineOf(close), members });
+  }
+
+  const functions = [];
+  for (const m of code.matchAll(/(?:^|\n)\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*(?:<[^>\n]*>)?\s*\(/g)) {
+    const open = m.index + m[0].length - 1;
+    const close = F.parenMatch[open];
+    if (close < 0) continue;
+    let b = close + 1;
+    while (b < F.n && code[b] !== '{' && code[b] !== ';') b++;
+    if (code[b] !== '{') continue;
+    functions.push({ name: m[1], file: rel, body: [b, F.braceMatch[b]], line: F.lineOf(m.index), endLine: F.lineOf(F.braceMatch[b]) });
+  }
+  for (const m of code.matchAll(/(?:^|\n)\s*(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*/g)) {
+    const after = m.index + m[0].length;
+    const arrow = code.indexOf('=>', after);
+    if (arrow < 0 || arrow - after > 400) continue;
+    const between = code.slice(after, arrow);
+    if (between.includes(';') || /\n\s*(const|let|var|function|export|return)\b/.test(between)) continue;
+    let b = arrow + 2;
+    while (b < F.n && /\s/.test(code[b])) b++;
+    let span;
+    if (code[b] === '{') span = [b, F.braceMatch[b]];
+    else {
+      let k = b;
+      let pd = 0;
+      while (k < F.n) {
+        const ch = code[k];
+        if ('([{'.includes(ch)) pd++;
+        else if (')]}'.includes(ch)) {
+          if (pd === 0) break;
+          pd--;
+        } else if ((ch === ';' || ch === '\n') && pd <= 0) break;
+        k++;
+      }
+      span = [b, k];
+    }
+    functions.push({ name: m[1], file: rel, body: span, line: F.lineOf(m.index), endLine: F.lineOf(span[1]) });
+  }
+
+  const imports = [];
+  for (const m of raw.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g)) {
+    for (const part of m[1].split(',')) {
+      const p = part.trim();
+      if (!p) continue;
+      const asM = /^([\w$]+)\s+as\s+([\w$]+)$/.exec(p);
+      imports.push({ imported: asM ? asM[1] : p, local: asM ? asM[2] : p, from: m[2], line: F.lineOf(m.index) });
+    }
+  }
+  return { rel, F, objects, functions, imports };
+}
+
+// Calls of fetch(...) / request(...) inside code[start, end). Returns raw first argument and HTTP method.
+export function httpCallsIn(W, start, end) {
+  const F = W.F;
+  const out = [];
+  for (const m of F.code.slice(start, end).matchAll(/(?<![\w$.])(fetch|request)\b/g)) {
+    let p = start + m.index + m[0].length;
+    while (p < F.n && /\s/.test(F.code[p])) p++;
+    if (F.code[p] === '<') {
+      // generic type arguments may contain parentheses (request<import('../types').X>(...)): skip to the matching '>'
+      let depth = 0;
+      for (; p < F.n; p++) {
+        if (F.code[p] === '<') depth++;
+        else if (F.code[p] === '>') {
+          depth--;
+          if (depth === 0) {
+            p++;
+            break;
+          }
+        }
+      }
+      while (p < F.n && /\s/.test(F.code[p])) p++;
+    }
+    if (F.code[p] !== '(') continue;
+    const open = p;
+    const close = F.parenMatch[open];
+    if (close < 0) continue;
+    const parts = splitTopLevel(F.code, open + 1, close, ',');
+    const firstRaw = F.raw.slice(parts[0][0], parts[0][1]).trim();
+    const optsRaw = parts[1] ? F.raw.slice(parts[1][0], parts[1][1]) : '';
+    const method = (/method\s*:\s*['"`](\w+)['"`]/.exec(optsRaw)?.[1] ?? 'GET').toUpperCase();
+    let literal = 'nonliteral';
+    let text = firstRaw;
+    if (firstRaw.startsWith('`') && firstRaw.endsWith('`') && firstRaw.length >= 2) {
+      literal = 'template';
+      text = firstRaw.slice(1, -1);
+    } else if (/^(['"]).*\1$/s.test(firstRaw)) {
+      literal = 'string';
+      text = firstRaw.slice(1, -1);
+    }
+    const pos = m.index + start;
+    out.push({ fn: m[1], method, literal, text, detail: squish(firstRaw), line: F.lineOf(pos), endLine: F.lineOf(close), pos });
+  }
+  return out;
+}
+
+
+// `${getApiBaseUrl()}/api/x/${id}?${qs}` -> { ok, path: '/api/x/{id}' } or { ok: false, reason, detail }.
+export function normalizeClientUrl(call) {
+  if (call.literal === 'nonliteral') return { ok: false, reason: 'non-literal-url', detail: call.detail };
+  const text = call.text;
+  const parts = [];
+  let buf = '';
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '$' && text[i + 1] === '{') {
+      let depth = 0;
+      let j = i + 2;
+      for (; j < text.length; j++) {
+        if (text[j] === '{') depth++;
+        else if (text[j] === '}') {
+          if (depth === 0) break;
+          depth--;
+        }
+      }
+      parts.push({ type: 'text', value: buf });
+      buf = '';
+      parts.push({ type: 'expr', value: text.slice(i + 2, j).trim() });
+      i = j + 1;
+      continue;
+    }
+    buf += text[i];
+    i++;
+  }
+  parts.push({ type: 'text', value: buf });
+  let path = '';
+  let cut = false;
+  for (const p of parts) {
+    if (cut) break;
+    if (p.type === 'text') {
+      const q = p.value.indexOf('?');
+      if (q >= 0) {
+        path += p.value.slice(0, q);
+        cut = true;
+      } else path += p.value;
+      continue;
+    }
+    if (p.value === 'getApiBaseUrl()' && path === '') continue;
+    if (QUERY_VARS.has(p.value)) {
+      cut = true;
+      continue;
+    }
+    if (/^[A-Za-z_$][\w$]*$/.test(p.value)) {
+      if (path === '') return { ok: false, reason: 'dynamic-base-url', detail: `\${${p.value}}` };
+      path += `{${p.value}}`;
+      continue;
+    }
+    return { ok: false, reason: 'dynamic-url', detail: `\${${p.value}}` };
+  }
+  path = path.trim().replace(/\/+$/, '');
+  if (!path.startsWith('/api/') && path !== '/api') return { ok: false, reason: 'non-api-url', detail: path };
+  return { ok: true, path };
+}
+
+// Calls `obj.member(` inside code[start, end): the UI side of an API wrapper call.
+export function memberCallsIn(W, start, end) {
+  const F = W.F;
+  const out = [];
+  for (const m of F.code.slice(start, end).matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\.\s*([A-Za-z_$][\w$]*)\s*\(/g)) {
+    const pos = start + m.index;
+    out.push({ obj: m[1], member: m[2], pos, line: F.lineOf(pos) });
+  }
+  return out;
+}

@@ -1,0 +1,17 @@
+{
+  "name": "project-graph",
+  "version": "0.1.0",
+  "description": "Dependency-free graph checks for coding-agent changes",
+  "type": "module",
+  "bin": {
+    "pg": "bin/pg.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test --test-reporter=tap test/pg.test.mjs",
+    "scan": "node scripts/scan-public.mjs"
+  }
+}

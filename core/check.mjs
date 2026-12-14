@@ -1,0 +1,199 @@
+#!/usr/bin/env node
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { collectDiff } from './git-diff.mjs';
+import { readGraphConfig, readJsonIfPresent } from './config.mjs';
+import { classifySymbols, surfaceNode } from './delta.mjs';
+import { createLocalEngine } from './engine-local.mjs';
+import { findDuplicates, formatDuplicate } from './dups.mjs';
+import { comparePlan } from './plan.mjs';
+import { compareTwins } from './twins.mjs';
+import { runPlugins, selectedFlows } from './plugins.mjs';
+import { renderSummary } from './report.mjs';
+
+export async function runCheck(options = {}) {
+  const root = options.root ?? process.cwd();
+  const started = Date.now();
+  try {
+    const config = options.config ?? readGraphConfig(root);
+    const diff = options.diff ?? collectDiff(root, options.base ?? 'HEAD', config);
+    const engine = options.engine ?? config.engine ?? 'local';
+    if (engine === 'gitnexus') {
+      return {
+        base: options.base ?? 'HEAD',
+        surface: [], internal: [], counts: { added: 0, modified: 0 },
+        planActual: [], planMissing: [], warnings: [], infos: [], violations: [],
+        anchorTotal: 0, anchorResolved: 0, exitCode: 2, engine,
+        error: 'engine gitnexus was removed; use local',
+        summary: 'check error: engine gitnexus was removed; use local',
+      };
+    }
+    if (engine !== 'local' && !options.adapter) throw new Error(`unknown engine ${engine}`);
+    const adapter = options.adapter ?? createLocalEngine({ root, config });
+    let indexSeconds = 0;
+    if (engine !== 'local' && !options.noIndex) {
+      const refreshed = await adapter.refresh();
+      indexSeconds = Math.round((refreshed.durationMs ?? 0) / 100) / 10;
+    }
+    const symbols = options.symbols ?? await adapter.symbolsInFiles(diff.changedFiles);
+    const source = options.source ?? new Map(diff.changedFiles.map((path) => [
+      path, existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : '',
+    ]));
+    const changed = classifySymbols(symbols, diff.files);
+    const surfaced = changed.map((symbol) => surfaceNode(symbol, source, config));
+    const routeHandlers = new Set(surfaced
+      .filter((node) => node.kind === 'Route')
+      .map((node) => node.handler));
+    const surface = [...new Map(surfaced
+      .filter((node) => node.surface)
+      .filter((node) => !(node.kind === 'Method' && routeHandlers.has(`${node.className}.${node.name}`)))
+      .map((node) => [node.anchor, node])).values()];
+    const internal = surfaced.filter((node) => !node.surface);
+    for (const path of diff.removedFiles) surface.push({ anchor: path, filePath: path, kind: 'File', change: 'removed', surface: true });
+
+    const plan = options.plan ?? (options.planId
+      ? JSON.parse(readFileSync(join(root, '.graph', 'plans', options.planId, 'plan.json'), 'utf8'))
+      : null);
+    const planResult = comparePlan(surface, plan, options.step, [...surface, ...internal]);
+    const twins = options.twins ?? readJsonIfPresent(join(root, '.graph', 'twins.json'), { groups: [], distinct: [] });
+    const changedAnchors = new Set(surfaced.map((node) => node.anchor));
+    const twinResult = await compareTwins(twins, changedAnchors, (anchor) => adapter.resolveAnchor(anchor));
+    const twinIdsByAnchor = new Map();
+    for (const group of twins.groups ?? []) {
+      for (const anchor of group.members ?? []) twinIdsByAnchor.set(anchor, group.id);
+    }
+    const changedInternalTwins = internal
+      .filter((node) => twinIdsByAnchor.has(node.anchor))
+      .map((node) => ({ anchor: node.anchor, change: node.change, twinId: twinIdsByAnchor.get(node.anchor) }));
+    const selectedSteps = plan
+      ? (options.step == null ? (plan.steps ?? []) : (plan.steps ?? []).filter((item) => Number(item.n) === Number(options.step)))
+      : [];
+    const reuse = [...new Set(selectedSteps.flatMap((item) => item.reuse ?? []))];
+    const duplicateItems = changed.some((symbol) => (symbol.kind === 'Function' || symbol.kind === 'Method') && symbol.change === 'added') &&
+      typeof adapter.allSymbols === 'function'
+      ? findDuplicates(changed, await adapter.allSymbols(), config, twins, { reuse })
+      : [];
+    const pluginReports = await runPlugins({
+      root,
+      base: options.base ?? 'HEAD',
+      diff,
+      changed: diff.changedFiles,
+      changedSymbols: changed,
+      config,
+      plan,
+      step: options.step,
+    });
+    const pluginWarnings = pluginReports.flatMap((report) => report.flowWarnings ?? []);
+    const pluginInfos = pluginReports.flatMap((report) => report.flowInfos ?? []);
+    const pluginLines = pluginReports.flatMap((report) => {
+      const flowLine = report.flowsTouched?.length
+        ? `flows touched: ${report.flowsTouched.map((flow) => flow.id).join(', ')}`
+        : null;
+      const timing = `plugin ${report.id}: exit ${report.exitCode} · ${Math.round(report.durationMs / 100) / 10} s`;
+      return [...(flowLine ? [flowLine] : []), ...report.lines, timing];
+    });
+    const pluginViolation = pluginReports.some((report) => report.exitCode === 3);
+    const pluginWarning = pluginReports.some((report) => report.exitCode === 1);
+    const pluginError = pluginReports.some((report) => report.exitCode === 2);
+    const exitCode = twinResult.exitCode === 3 || pluginViolation
+      ? 3
+      : planResult.exitCode === 1 || twinResult.exitCode === 1 || duplicateItems.length || pluginWarning
+        ? 1
+        : pluginError ? 2 : 0;
+    const anchorTotal = (twins.groups ?? []).reduce((n, group) => n + (group.members ?? []).length, 0);
+    const anchorResolved = anchorTotal - twinResult.violations.length;
+    const result = {
+      base: options.base ?? 'HEAD',
+      engine,
+      surface,
+      internal,
+      counts: {
+        added: surface.filter((node) => node.change === 'added').length,
+        modified: surface.filter((node) => node.change === 'modified').length,
+      },
+      planActual: planResult.actual,
+      planMissing: planResult.plannedMissing,
+      changedInternalTwins,
+      warnings: [...twinResult.warnings, ...duplicateItems.map(formatDuplicate), ...pluginWarnings],
+      infos: [...twinResult.infos, ...pluginInfos],
+      violations: twinResult.violations,
+      plugins: pluginReports,
+      pluginLines,
+      indexSeconds,
+      durationSeconds: Math.round((Date.now() - started) / 100) / 10,
+      anchorTotal,
+      anchorResolved,
+      exitCode,
+    };
+    result.summary = renderSummary(result);
+    if (options.writeOutput !== false) {
+      const outDir = join(root, '.graph', 'out');
+      mkdirSync(outDir, { recursive: true });
+      writeFileSync(join(outDir, 'check.json'), `${JSON.stringify(result, null, 2)}\n`);
+      if (options.planId && options.step != null) {
+        const stepDir = join(root, '.graph', 'plans', options.planId);
+        mkdirSync(stepDir, { recursive: true });
+        writeFileSync(join(stepDir, `step-${options.step}.check.json`), `${JSON.stringify(result, null, 2)}\n`);
+      }
+    }
+    return result;
+  } catch (error) {
+    return {
+      base: options.base ?? 'HEAD',
+      surface: [],
+      internal: [],
+      counts: { added: 0, modified: 0 },
+      planActual: [],
+      planMissing: [],
+      warnings: [],
+      infos: [],
+      violations: [],
+      anchorTotal: 0,
+      anchorResolved: 0,
+      exitCode: 2,
+      engine: options.engine ?? 'local',
+      error: error instanceof Error ? error.message : String(error),
+      summary: `check error: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+function parseArgs(argv) {
+  const args = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--base') args.base = argv[++i];
+    else if (arg === '--plan') args.planId = argv[++i];
+    else if (arg === '--step') args.step = Number(argv[++i]);
+    else if (arg === '--engine') args.engine = argv[++i];
+    else if (arg === '--root') args.root = argv[++i];
+    else if (arg === '--json') args.json = true;
+    else if (arg === '--no-index') args.noIndex = true;
+    else throw new Error(`unknown argument ${arg}`);
+  }
+  return args;
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const args = parseArgs(argv);
+  if (args.root) args.root = resolve(args.root);
+  if (!args.base) {
+    const { spawnSync } = await import('node:child_process');
+    const mergeBase = spawnSync('git', ['merge-base', 'HEAD', 'origin/main'], {
+      cwd: args.root ?? process.cwd(), encoding: 'utf8',
+    });
+    args.base = mergeBase.status === 0 ? mergeBase.stdout.trim() : 'HEAD';
+  }
+  const result = await runCheck(args);
+  process.stdout.write(args.json ? `${JSON.stringify(result, null, 2)}\n` : `${result.summary}\n`);
+  return result.exitCode;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().then((code) => { process.exitCode = code; }).catch((error) => {
+    process.stderr.write(`${error.stack ?? error}\n`);
+    process.exitCode = 2;
+  });
+}
