@@ -644,3 +644,34 @@ test('cli: --root runs the diff in that directory', async () => {
   assert.equal(result.surface.length > 0, true);
   await rm(root, { recursive: true, force: true });
 });
+
+test('engine-local: allSymbols does not read files in dup.exclude', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graph-skip-'));
+  try {
+    await mkdir(join(root, 'src', 'Migrations'), { recursive: true });
+    await writeFile(join(root, 'src', 'orders.ts'), 'export function orderTotal(lines) {\n  let total = 0;\n  for (const line of lines) total += line.price;\n  return total;\n}\n');
+    await writeFile(join(root, 'src', 'Migrations', 'snapshot.ts'), 'export function generatedSnapshot() {\n  return 1;\n}\n');
+    const engine = createLocalEngine({ root, config: { codeExtensions: ['.ts'], exclude: [], dup: { exclude: ['src/Migrations/**'] } } });
+    const names = (await engine.allSymbols()).map((symbol) => symbol.name);
+    assert.ok(names.includes('orderTotal'));
+    assert.ok(!names.includes('generatedSnapshot'));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('engine-local: a copy is found even when the new function has a token no other file has', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graph-rare-'));
+  try {
+    await mkdir(join(root, 'src'), { recursive: true });
+    const body = (name, extra) => `export function ${name}(lines) {\n  let total = 0;\n  for (const line of lines) total += line.price * line.quantity;\n  const ${extra} = total;\n  return ${extra};\n}\n`;
+    await writeFile(join(root, 'src', 'cart.ts'), body('orderTotal', 'result'));
+    await writeFile(join(root, 'src', 'checkout.ts'), body('sumLines', 'zqxUniqueName'));
+    const engine = createLocalEngine({ root, config: { codeExtensions: ['.ts'], exclude: [] } });
+    const added = (await engine.symbolsInFiles(['src/checkout.ts'])).map((symbol) => ({ ...symbol, change: 'added' }));
+    const found = findDuplicates(added, await engine.allSymbols({ tokens: added.flatMap((symbol) => symbol.bodyTokens ?? []) }), { dup: { minLines: 4 } });
+    assert.ok(found.some((item) => item.existingAnchor === 'src/cart.ts#orderTotal'), JSON.stringify(found));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

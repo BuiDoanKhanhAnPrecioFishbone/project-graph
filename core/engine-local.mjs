@@ -71,19 +71,12 @@ export function createLocalEngine({ root = process.cwd(), config = {}, sanitizeF
         try { return get(file); } catch { return []; }
       });
     },
-    async allSymbols({ tokens: wantedTokens = [] } = {}) {
-      const files = gitFiles(root, config);
-      if (!wantedTokens.length) return files.flatMap((file) => get(file));
-      const needles = [...new Set(wantedTokens.filter((token) => token.length >= 3))];
-      if (!needles.length) return files.flatMap((file) => get(file));
-      const rawByFile = new Map(files.map((file) => [file, read(root, file)]));
-      const counts = needles.map((needle) => ({
-        needle,
-        count: [...rawByFile.values()].filter((raw) => raw.includes(needle)).length,
-      })).sort((a, b) => a.count - b.count);
-      const needle = counts[0]?.needle;
-      const candidates = files.filter((file) => rawByFile.get(file)?.includes(needle));
-      return candidates.flatMap((file) => get(file));
+    // Every indexed function, for the duplicate scan and route anchors. Files in dup.exclude (generated code such as EF
+    // migrations) and test files are not read at all: on the pilot migrations alone are more than half of the bytes.
+    async allSymbols() {
+      // Test files are never duplicate candidates and hold no routes, so they are not read either.
+      const skip = [...(config.dup?.exclude ?? []), ...(config.testGlobs ?? [])];
+      return gitFiles(root, config).filter((rel) => !matchesGlob(rel, skip)).flatMap((file) => get(file));
     },
     async resolveAnchor(anchor) {
       const route = /^([A-Za-z]+)\s+(.+)$/.exec(anchor);

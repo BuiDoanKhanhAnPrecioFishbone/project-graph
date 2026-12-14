@@ -73,9 +73,7 @@ export async function runCheck(options = {}) {
     const reuse = [...new Set(selectedSteps.flatMap((item) => item.reuse ?? []))];
     const duplicateItems = changed.some((symbol) => (symbol.kind === 'Function' || symbol.kind === 'Method') && symbol.change === 'added') &&
       typeof adapter.allSymbols === 'function'
-      ? findDuplicates(changed, await adapter.allSymbols({
-        tokens: changed.flatMap((symbol) => symbol.bodyTokens ?? []),
-      }), config, twins, { reuse })
+      ? findDuplicates(changed, await adapter.allSymbols(), config, twins, { reuse })
       : [];
     const pluginReports = await runPlugins({
       root,

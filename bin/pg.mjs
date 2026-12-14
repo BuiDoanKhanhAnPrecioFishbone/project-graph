@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { main as checkMain } from '../core/check.mjs';
 import { main as dupsMain } from '../core/dups-cli.mjs';
@@ -27,7 +28,16 @@ export async function main(argv = process.argv.slice(2)) {
   return 2;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// `npm link` runs this file through a symlink, so compare real paths: a plain string compare never matches there.
+function invokedDirectly() {
+  try {
+    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (invokedDirectly()) {
   main().then((code) => { process.exitCode = code; }).catch((error) => {
     process.stderr.write(`${error.stack ?? error}\n`);
     process.exitCode = 2;

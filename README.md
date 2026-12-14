@@ -2,19 +2,57 @@
 
 Keep control of code that coding agents write faster than a person can read it.
 
-Project Graph is a dependency-free local graph checker for source surfaces, plans, twins, duplicate code, and
-project-owned probes. The core knows only language and project-plugin seams; project-specific data stays in `.graph/`.
+Project Graph keeps a small knowledge graph per project: the code's surface (routes, classes, exported functions, pages,
+tests), the business flows on top of it, known near-duplicates ("twins"), and the solutions the project uses. A plan
+states which part of the graph each step will change. After each step, `check` compares the real change with the plan.
+You review the **graph delta**, not the diff:
+
+```
+check · base HEAD · engine local · 4 surface changed (2 added, 2 modified) · 2 internal · 11.4 s
+  ~ POST /api/orders                                  planned
+  + POST /api/orders/{id}/cancel                      NOT PLANNED
+  + web/lib/order-total.ts#sumOrderLines              NOT PLANNED
+  ! dup web/lib/order-total.ts#sumOrderLines ~ web/app/cart/cart-view.tsx#orderTotal (body 1.00)
+      (add it to twin group order-total)
+  ! twin order-total: 1/3 changed (unchanged: ...)
+flows touched: order.checkout (NOT PLANNED)
+anchors: 10/10 resolve · exit 1 (warn)
+```
+
+It answers four questions after every agent step:
+
+1. Did the step change what the plan said, and nothing else?
+2. Did it copy code that already exists, instead of reusing it?
+3. Did it change one copy of a known twin and leave the others behind?
+4. Which business flows did it touch?
+
+## Status
+
+Phase 1 of the [roadmap](docs/ROADMAP.md): the `check`, `dups` and `probe` commands work and are proven on a
+.NET + Next.js product of about 2,400 code files (the pilot). Research by Precio Fishbone.
+
+## Design in one paragraph
+
+A dependency-free Node core (delta, plan compare, twins, duplicate scan, per-file cache) and one plugin per language
+(C#, TypeScript first). Each project keeps its own data in `.graph/`, committed with its code. What one project learns
+(a plugin, a stack preset, a false-positive pattern, a probe for a real defect, a solution) starts in that project and is
+promoted to the core once proven. So each new project starts stronger than the one before.
 
 ## Install
 
-From this clone, run `npm link` to install the `pg` command, or invoke it directly with
-`node <clone>/bin/pg.mjs`.
+Node 24 or later, no dependencies. In a clone of this repo run `npm link` to get the `pg` command, or call
+`node <clone>/bin/pg.mjs` directly.
 
 ## Usage
 
-Run `pg check` after a planned change, `pg dups --top 30` to audit duplicate code, and
-`pg probe` to run the probes committed by the project under test. Project configuration lives in `.graph/`;
-the core loads project plugins from the project root before built-in plugins.
+```
+pg check [--base REF] [--plan ID] [--step N] [--json]   after each step: the graph delta against the plan
+pg dups [--top N]                                        audit the whole project for near-duplicate functions
+pg probe [--verbose] [--only P1,P3]                      run the project's probes on a throwaway clone
+```
+
+Exit codes: 0 clean, 1 warnings, 3 a broken twin anchor or flow invariant, 2 a tool error. A project keeps its data in
+`.graph/`: see [docs/CONFIG.md](docs/CONFIG.md).
 
 ## License
 
