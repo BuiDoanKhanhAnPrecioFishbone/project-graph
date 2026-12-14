@@ -11,7 +11,7 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'csharp';
-export const version = '8';
+export const version = '9';
 export const extensions = ['.cs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
@@ -37,6 +37,7 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
       name: method.name, kind: 'Method', className: method.typeName, filePath: rel,
       startLine: method.startLine, endLine: method.endLine,
       lines: method.endLine - method.startLine + 1, mods: method.mods, attrs: method.attrs,
+      isStatic: method.isStatic,
       bodyTokens: bodyTokens(safe, start, end),
     });
   }

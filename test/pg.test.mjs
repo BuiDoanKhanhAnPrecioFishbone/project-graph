@@ -866,6 +866,24 @@ test('calls cs: a BCL call is not an edge', () => {
   assert.equal(graph.unresolvedByFile.get('A.cs'), 0);
 });
 
+test('calls cs: unknown receiver types are unresolved while static type calls resolve', () => {
+  const graph = buildProjectGraph([
+    { filePath: 'A.cs', symbols: [
+      { name: 'Go', kind: 'Method', className: 'A', filePath: 'A.cs' },
+    ], imports: [], callSites: [
+      { enclosing: 'A.Go', name: 'Select', receiver: 'items', line: 4 },
+      { enclosing: 'A.Go', name: 'Split', receiver: 'name', line: 5 },
+      { enclosing: 'A.Go', name: 'Build', receiver: 'Factory', line: 6 },
+    ], metadata: { types: [], registrations: [] } },
+    { filePath: 'Factory.cs', symbols: [
+      { name: 'Build', kind: 'Method', className: 'Factory', filePath: 'Factory.cs', isStatic: true },
+    ], imports: [], callSites: [], metadata: { types: [], registrations: [] } },
+  ]);
+  const calls = graph.edges.filter((edge) => edge.kind === 'CALLS');
+  assert.deepEqual(calls.map((edge) => edge.to), ['Factory.cs#Factory.Build']);
+  assert.equal(graph.unresolvedByFile.get('A.cs'), 2);
+});
+
 test('handles: a route has a HANDLES edge to its action', () => {
   const graph = buildProjectGraph([{ filePath: 'C.cs', symbols: [
     { name: '/api/orders', kind: 'Route', method: 'GET', filePath: 'C.cs', handler: 'OrdersController.List' },
