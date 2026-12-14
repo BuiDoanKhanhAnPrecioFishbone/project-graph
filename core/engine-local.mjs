@@ -71,8 +71,19 @@ export function createLocalEngine({ root = process.cwd(), config = {}, sanitizeF
         try { return get(file); } catch { return []; }
       });
     },
-    async allSymbols() {
-      return gitFiles(root, config).flatMap((file) => get(file));
+    async allSymbols({ tokens: wantedTokens = [] } = {}) {
+      const files = gitFiles(root, config);
+      if (!wantedTokens.length) return files.flatMap((file) => get(file));
+      const needles = [...new Set(wantedTokens.filter((token) => token.length >= 3))];
+      if (!needles.length) return files.flatMap((file) => get(file));
+      const rawByFile = new Map(files.map((file) => [file, read(root, file)]));
+      const counts = needles.map((needle) => ({
+        needle,
+        count: [...rawByFile.values()].filter((raw) => raw.includes(needle)).length,
+      })).sort((a, b) => a.count - b.count);
+      const needle = counts[0]?.needle;
+      const candidates = files.filter((file) => rawByFile.get(file)?.includes(needle));
+      return candidates.flatMap((file) => get(file));
     },
     async resolveAnchor(anchor) {
       const route = /^([A-Za-z]+)\s+(.+)$/.exec(anchor);
