@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { normalizeNewlines } from './lex.mjs';
 
-export const CACHE_SCHEMA = 1;
+export const CACHE_SCHEMA = 2;
 
 const cachePath = (root) => join(root, '.graph', 'out', 'index-cache.json');
 
@@ -83,7 +83,6 @@ export function writeIndexCache(root, cache) {
 export function indexFiles({ root, files, plugins, read, sanitizeFn, mode = 'all' }) {
   const cache = readIndexCache(root, plugins);
   const next = emptyCache(plugins);
-  next.duplicateSymbols = cache.duplicateSymbols ?? null;
   const cachedFiles = Object.keys(cache.files);
   const fullIndex = mode === 'all' && (
     cachedFiles.length === 0 || (files.length === cachedFiles.length && files.every((file) => cache.files[file]))
@@ -123,23 +122,22 @@ export function indexFiles({ root, files, plugins, read, sanitizeFn, mode = 'all
   return { facts, stats: { files: files.length, parsed, cached } };
 }
 
-export function readDuplicateSymbols(root, plugins) {
-  const cache = readIndexCache(root, plugins);
-  if (!cache.duplicateSymbols) return null;
-  try { return JSON.parse(gunzipSync(Buffer.from(cache.duplicateSymbols, 'base64')).toString('utf8')); } catch { return null; }
-}
-
-export function cacheSummary(root, files, plugins) {
+export function cacheSummary(root, files, plugins, read) {
   const path = cachePath(root);
   if (!existsSync(path)) return null;
   try {
-    const raw = readFileSync(path, 'utf8');
-    if (!raw.startsWith(`{\n  "schema": ${CACHE_SCHEMA}`)) return null;
-    for (const plugin of plugins) {
-      if (!raw.includes(`"${plugin.id}": "${plugin.version ?? '1'}"`)) return null;
+    const cache = readIndexCache(root, plugins);
+    if (!cache.files || Object.keys(cache.files).length === 0) return null;
+    let cached = 0;
+    let parsed = 0;
+    for (const rel of files) {
+      const plugin = plugins.find((item) => item.extensions.includes(rel.slice(rel.lastIndexOf('.'))));
+      const entry = cache.files[rel];
+      const raw = read ? read(rel) : readFileSync(join(root, ...rel.split('/')), 'utf8');
+      if (plugin && entry?.plugin === plugin.id && entry.hash === contentHash(raw) && entry.facts) cached++;
+      else parsed++;
     }
-    const cached = (raw.match(/"hash"\s*:/g) ?? []).length;
-    return cached === files.length ? { files: files.length, parsed: 0, cached } : null;
+    return { files: files.length, parsed, cached };
   } catch {
     return null;
   }

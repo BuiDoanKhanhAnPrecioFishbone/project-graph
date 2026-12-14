@@ -731,6 +731,45 @@ test('cache: a corrupt cache file is rebuilt, not fatal', async () => {
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('cache: duplicate snapshots rebuild when a cached file changes before an exact copy is added', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graph-cache-duplicate-refresh-'));
+  try {
+    await mkdir(join(root, '.graph'), { recursive: true });
+    await writeFile(join(root, '.graph', 'graph.json'), JSON.stringify({
+      engine: 'local', codeExtensions: ['.ts'], exclude: [], testGlobs: [], pageGlobs: [],
+      dup: { minLines: 4, bodyThreshold: 0.75, nameBodyThreshold: 0.45 },
+    }));
+    const body = (name, value) => `export function ${name}() {\n  const value = ${value};\n  return value;\n}\n`;
+    await writeFile(join(root, 'a.ts'), body('foo', '1'));
+    spawnSync('git', ['init', '-q'], { cwd: root });
+    spawnSync('git', ['config', 'user.email', 'test@example.com'], { cwd: root });
+    spawnSync('git', ['config', 'user.name', 'Test'], { cwd: root });
+    spawnSync('git', ['add', '.'], { cwd: root });
+    spawnSync('git', ['commit', '-qm', 'base'], { cwd: root });
+    const config = JSON.parse(await (await import('node:fs/promises')).readFile(join(root, '.graph', 'graph.json'), 'utf8'));
+    await runCheck({ root, base: 'HEAD', config });
+    await writeFile(join(root, 'a.ts'), body('foo', '2'));
+    spawnSync('git', ['add', 'a.ts'], { cwd: root });
+    spawnSync('git', ['commit', '-qm', 'change-source'], { cwd: root });
+    await writeFile(join(root, 'b.ts'), body('grandTotal', '2'));
+    const result = await runCheck({ root, base: 'HEAD', config });
+    assert.match(result.warnings.join('\n'), /dup b\.ts#grandTotal ~ a\.ts#foo/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('cache: cacheSummary counts changed files as parsed', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graph-cache-summary-refresh-'));
+  try {
+    await writeFile(join(root, 'a.ts'), 'export function a() { return 1; }\n');
+    const config = { codeExtensions: ['.ts'], exclude: [], testGlobs: [], pageGlobs: [] };
+    const engine = createLocalEngine({ root, config });
+    await engine.index();
+    await writeFile(join(root, 'a.ts'), 'export function a() { return 2; }\n');
+    const summary = await createLocalEngine({ root, config }).cacheSummary();
+    assert.deepEqual(summary, { files: 1, parsed: 1, cached: 0 });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('imports: relative, index and tsconfig paths alias resolve; a bare package is not an edge', async () => {
   const facts = [
     { filePath: 'src/a.ts', symbols: [{ name: 'a', kind: 'Function', filePath: 'src/a.ts' }], imports: [

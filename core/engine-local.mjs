@@ -5,7 +5,7 @@ import { normalizeNewlines } from './lex.mjs';
 import { matchesGlob } from './config.mjs';
 import * as csharp from '../plugins/lang-csharp/index.mjs';
 import * as typescript from '../plugins/lang-ts/index.mjs';
-import { cacheSummary, indexFiles, readDuplicateSymbols } from './index-cache.mjs';
+import { cacheSummary, indexFiles } from './index-cache.mjs';
 
 const DEFAULT_PLUGINS = [csharp, typescript];
 const CODE_EXTENSIONS = [...new Set(DEFAULT_PLUGINS.flatMap((plugin) => plugin.extensions))];
@@ -48,7 +48,6 @@ function routeMatches(route, method, path) {
 
 export function createLocalEngine({ root = process.cwd(), config = {}, plugins = DEFAULT_PLUGINS, sanitizeFn } = {}) {
   const facts = new Map();
-  let duplicateSymbols;
   let indexMode = 'none';
   let indexStats = { files: 0, parsed: 0, cached: 0 };
   const get = (rel) => facts.get(rel)?.symbols ?? [];
@@ -72,7 +71,7 @@ export function createLocalEngine({ root = process.cwd(), config = {}, plugins =
     },
     async cacheSummary() {
       const files = allFiles();
-      return cacheSummary(root, files, plugins) ?? index(files);
+      return cacheSummary(root, files, plugins, (rel) => read(root, rel)) ?? index(files);
     },
     get indexStats() { return indexStats; },
     get facts() { return facts; },
@@ -86,8 +85,9 @@ export function createLocalEngine({ root = process.cwd(), config = {}, plugins =
       // Test files are never duplicate candidates and hold no routes, so they are not read either.
       const skip = [...(config.dup?.exclude ?? []), ...(config.testGlobs ?? [])];
       if (options.duplicate || options.snapshot) {
-        const cached = duplicateSymbols ?? (duplicateSymbols = readDuplicateSymbols(root, plugins));
-        if (cached || options.snapshot) return (cached ?? []).filter((symbol) => !matchesGlob(symbol.filePath, skip));
+        const files = allFiles();
+        await index(files, 'all');
+        return files.filter((rel) => !matchesGlob(rel, skip)).flatMap((file) => get(file));
       }
       const files = allFiles();
       if (files.some((file) => !facts.has(file)) || indexMode !== 'symbols') await index(files, 'symbols');
@@ -104,11 +104,6 @@ export function createLocalEngine({ root = process.cwd(), config = {}, plugins =
       let symbols;
       try {
         if (!facts.has(filePath)) {
-          const cached = duplicateSymbols ?? (duplicateSymbols = readDuplicateSymbols(root, plugins));
-          if (cached?.some((symbol) => symbol.filePath === filePath &&
-            (symbol.className ? `${symbol.className}.${symbol.name}` : symbol.name) === name)) {
-            return { resolved: true };
-          }
           await index([filePath]);
         }
         symbols = get(filePath);
