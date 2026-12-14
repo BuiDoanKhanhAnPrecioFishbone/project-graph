@@ -39,7 +39,7 @@ for (const file of files) {
     }
     if (secretPatterns.some((pattern) => pattern.test(lines[i]))) hits.push(`${file}:${i + 1} secret-shape`);
   }
-  for (const match of text.matchAll(/(?:import|export)\s+(?:[^'"]+\s+from\s+)?['"]([^'"]+)['"]/g)) {
+  for (const match of text.matchAll(/(?:import\s*\(\s*|(?:import|export)\s+(?:[^'"]+\s+from\s+)?)['"]([^'"]+)['"]/g)) {
     if (!match[1].startsWith('.')) continue;
     const target = resolve(dirname(full), match[1]);
     if (!(target === repo || target.startsWith(`${repo}\\`) || target.startsWith(`${repo}/`))) hits.push(`${file}:1 import-outside-repo`);
