@@ -8,6 +8,7 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'ts';
+export const version = '2';
 export const extensions = ['.ts', '.tsx', '.js', '.mjs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
@@ -53,6 +54,7 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
       const semicolon = raw.indexOf(';', end);
       if (semicolon >= 0) end = semicolon + 1;
     }
+
     const endLine = lineAt(raw, end);
     result.push({
       name: fn.name, kind: 'Function', filePath: rel, startLine, endLine,
@@ -71,6 +73,30 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
     }
   }
   return result;
+}
+
+function callSites(rel, raw, idx) {
+  const sites = [];
+  const lineOf = (offset) => (raw.slice(0, offset).match(/\n/g) ?? []).length + 1;
+  const scan = (enclosing, start, end) => {
+    const body = raw.slice(start, end);
+    for (const match of body.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)) {
+      sites.push({ enclosing, name: match[1], receiver: null, line: lineOf(start + match.index) });
+    }
+    for (const match of body.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\.\s*([A-Za-z_$][\w$]*)\s*\(/g)) {
+      sites.push({ enclosing, name: match[2], receiver: match[1], line: lineOf(start + match.index) });
+    }
+  };
+  for (const fn of idx.functions) scan(fn.name, fn.body[0], fn.body[1]);
+  for (const object of idx.objects) {
+    for (const member of object.members) scan(`${object.name}.${member.name}`, member.pos, member.end);
+  }
+  return sites;
+}
+
+export function facts(rel, raw, sanitizeFn = sanitize) {
+  const idx = indexTs(rel, raw);
+  return { symbols: symbols(rel, raw, sanitizeFn), imports: idx.imports, callSites: callSites(rel, raw, idx) };
 }
 
 const QUERY_VARS = new Set(['qs', 'query', 'search', 'params', 'qstr']);

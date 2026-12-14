@@ -1,20 +1,17 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { extname, join, relative } from 'node:path';
-import * as csharp from '../plugins/lang-csharp/index.mjs';
-import * as typescript from '../plugins/lang-ts/index.mjs';
 import { normalizeNewlines } from './lex.mjs';
 import { matchesGlob } from './config.mjs';
+import * as csharp from '../plugins/lang-csharp/index.mjs';
+import * as typescript from '../plugins/lang-ts/index.mjs';
+import { indexFiles } from './index-cache.mjs';
 
-const LANGUAGE_PLUGINS = [csharp, typescript];
-const CODE_EXTENSIONS = [...new Set(LANGUAGE_PLUGINS.flatMap((plugin) => plugin.extensions))];
+const DEFAULT_PLUGINS = [csharp, typescript];
+const CODE_EXTENSIONS = [...new Set(DEFAULT_PLUGINS.flatMap((plugin) => plugin.extensions))];
 
 function read(root, rel) {
   return normalizeNewlines(readFileSync(join(root, ...rel.split('/')), 'utf8'));
-}
-
-function languageFor(rel) {
-  return LANGUAGE_PLUGINS.find((plugin) => plugin.extensions.includes(extname(rel)));
 }
 
 function walkNonRepository(root, dir, out, config) {
@@ -49,34 +46,41 @@ function routeMatches(route, method, path) {
     actual.every((part, index) => part.startsWith('{') || part.toLowerCase() === planned[index].toLowerCase());
 }
 
-export function createLocalEngine({ root = process.cwd(), config = {}, sanitizeFn: _sanitizeFn } = {}) {
-  const cache = new Map();
-  const get = (rel) => {
-    if (!cache.has(rel)) {
-      const plugin = languageFor(rel);
-      if (!plugin) {
-        cache.set(rel, []);
-      } else {
-        cache.set(rel, plugin.symbols(rel, read(root, rel), _sanitizeFn));
-      }
-    }
-    return cache.get(rel);
+export function createLocalEngine({ root = process.cwd(), config = {}, plugins = DEFAULT_PLUGINS, sanitizeFn } = {}) {
+  const facts = new Map();
+  let indexStats = { files: 0, parsed: 0, cached: 0 };
+  const get = (rel) => facts.get(rel)?.symbols ?? [];
+  const allFiles = () => gitFiles(root, { ...config, codeExtensions: config.codeExtensions ?? plugins.flatMap((p) => p.extensions) });
+  const index = async (files = allFiles()) => {
+    const indexed = indexFiles({
+      root, files, plugins, read: (rel) => read(root, rel), sanitizeFn,
+    });
+    facts.clear();
+    for (const [rel, value] of indexed.facts) facts.set(rel, value);
+    indexStats = indexed.stats;
+    return indexStats;
   };
   return {
     async refresh() {
       return { ok: true, durationMs: 0, retried: false, output: '' };
     },
+    async index(files = allFiles()) {
+      return index(files);
+    },
+    get indexStats() { return indexStats; },
+    get facts() { return facts; },
     async symbolsInFiles(files) {
-      return files.flatMap((file) => {
-        try { return get(file); } catch { return []; }
-      });
+      if (!files.every((file) => facts.has(file))) await index(files);
+      return files.flatMap((file) => get(file));
     },
     // Every indexed function, for the duplicate scan and route anchors. Files in dup.exclude (generated code such as EF
     // migrations) and test files are not read at all: on the pilot migrations alone are more than half of the bytes.
     async allSymbols() {
       // Test files are never duplicate candidates and hold no routes, so they are not read either.
       const skip = [...(config.dup?.exclude ?? []), ...(config.testGlobs ?? [])];
-      return gitFiles(root, config).filter((rel) => !matchesGlob(rel, skip)).flatMap((file) => get(file));
+      const files = allFiles();
+      if (files.some((file) => !facts.has(file))) await index(files);
+      return files.filter((rel) => !matchesGlob(rel, skip)).flatMap((file) => get(file));
     },
     async resolveAnchor(anchor) {
       const route = /^([A-Za-z]+)\s+(.+)$/.exec(anchor);
@@ -87,11 +91,19 @@ export function createLocalEngine({ root = process.cwd(), config = {}, sanitizeF
       const [filePath, name] = anchor.split('#');
       if (!filePath || !name) return { resolved: false };
       let symbols;
-      try { symbols = get(filePath); } catch { return { resolved: false }; }
+      try {
+        if (!facts.has(filePath)) await index([filePath]);
+        symbols = get(filePath);
+      } catch { return { resolved: false }; }
       return { resolved: symbols.some((symbol) => {
         const full = symbol.className ? `${symbol.className}.${symbol.name}` : symbol.name;
         return full === name || symbol.name === name;
       }) };
+    },
+    async projectGraph() {
+      if (!facts.size) await index();
+      const { buildProjectGraph } = await import('./graph.mjs');
+      return buildProjectGraph([...facts.entries()].map(([filePath, value]) => ({ ...value, filePath })), { root, files: new Set(facts.keys()) });
     },
   };
 }

@@ -32,6 +32,10 @@ export async function runCheck(options = {}) {
     }
     if (engine !== 'local' && !options.adapter) throw new Error(`unknown engine ${engine}`);
     const adapter = options.adapter ?? createLocalEngine({ root, config });
+    let indexSummary = options.indexSummary ?? { files: 0, parsed: 0, cached: 0 };
+    if (engine === 'local' && typeof adapter.index === 'function' && !options.noIndex) {
+      indexSummary = await adapter.index();
+    }
     let indexSeconds = 0;
     if (engine !== 'local' && !options.noIndex) {
       const refreshed = await adapter.refresh();
@@ -75,6 +79,38 @@ export async function runCheck(options = {}) {
       typeof adapter.allSymbols === 'function'
       ? findDuplicates(changed, await adapter.allSymbols(), config, twins, { reuse })
       : [];
+    const graph = options.graph ?? (typeof adapter.projectGraph === 'function' ? await adapter.projectGraph() : { edges: [] });
+    const completeSymbols = options.allSymbols ?? (typeof adapter.allSymbols === 'function' ? await adapter.allSymbols() : symbols);
+    const completeSource = new Map(source);
+    for (const symbol of completeSymbols) {
+      if (!completeSource.has(symbol.filePath) && existsSync(join(root, symbol.filePath))) {
+        completeSource.set(symbol.filePath, readFileSync(join(root, symbol.filePath), 'utf8'));
+      }
+    }
+    const changedSet = new Set([...surface, ...internal].map((node) => node.anchor));
+    for (const anchor of options.changedAnchors ?? []) changedSet.add(anchor);
+    const completeSurface = new Set(completeSymbols.map((symbol) => surfaceNode(symbol, completeSource, config))
+      .filter((node) => node.surface).map((node) => node.anchor));
+    const incoming = new Map();
+    for (const edge of graph.edges ?? []) {
+      if (edge.kind !== 'CALLS') continue;
+      if (!incoming.has(edge.to)) incoming.set(edge.to, []);
+      incoming.get(edge.to).push(edge);
+    }
+    const callerWarnings = [];
+    const addCallers = (node) => {
+      const edges = (incoming.get(node.anchor) ?? []).slice().sort((a, b) =>
+        Number(changedSet.has(b.from)) - Number(changedSet.has(a.from)) || String(a.from).localeCompare(String(b.from)));
+      node.callers = edges.map((edge) => ({ anchor: edge.from, status: edge.status, line: edge.line }));
+      if (!node.surface) {
+        const unchangedSurface = [...new Set(edges.map((edge) => edge.from))]
+          .filter((anchor) => !changedSet.has(anchor) && completeSurface.has(anchor));
+        if (unchangedSurface.length) callerWarnings.push(
+          `caller not reviewed: ${node.anchor} is called by ${unchangedSurface.length} unchanged surface nodes`,
+        );
+      }
+    };
+    for (const node of [...surface, ...internal]) addCallers(node);
     const pluginReports = await runPlugins({
       root,
       base: options.base ?? 'HEAD',
@@ -99,7 +135,7 @@ export async function runCheck(options = {}) {
     const pluginError = pluginReports.some((report) => report.exitCode === 2);
     const exitCode = twinResult.exitCode === 3 || pluginViolation
       ? 3
-      : planResult.exitCode === 1 || twinResult.exitCode === 1 || duplicateItems.length || pluginWarning
+      : planResult.exitCode === 1 || twinResult.exitCode === 1 || duplicateItems.length || pluginWarning || callerWarnings.length
         ? 1
         : pluginError ? 2 : 0;
     const anchorTotal = (twins.groups ?? []).reduce((n, group) => n + (group.members ?? []).length, 0);
@@ -116,12 +152,14 @@ export async function runCheck(options = {}) {
       planActual: planResult.actual,
       planMissing: planResult.plannedMissing,
       changedInternalTwins,
-      warnings: [...twinResult.warnings, ...duplicateItems.map(formatDuplicate), ...pluginWarnings],
+      warnings: [...twinResult.warnings, ...duplicateItems.map(formatDuplicate), ...pluginWarnings, ...callerWarnings],
       infos: [...twinResult.infos, ...pluginInfos],
       violations: twinResult.violations,
       plugins: pluginReports,
       pluginLines,
       indexSeconds,
+      indexSummary,
+      edges: (graph.edges ?? []).filter((edge) => changedSet.has(edge.from) || changedSet.has(edge.to)),
       durationSeconds: Math.round((Date.now() - started) / 100) / 10,
       anchorTotal,
       anchorResolved,

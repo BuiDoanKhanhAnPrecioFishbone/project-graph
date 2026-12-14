@@ -12,6 +12,19 @@ Projects keep graph data in `.graph/`.
 - `dup`: `minLines`, `bodyThreshold`, `nameBodyThreshold`, and optional `exclude` patterns.
 - `plugins`: objects with `id`, `module`, and `when`; modules export `run(...)`.
 
+The local engine indexes each file into `{ symbols, imports, callSites }` facts. It stores SHA-1 hashes and plugin
+versions in `.graph/out/index-cache.json`; corrupt or stale caches are discarded and rebuilt atomically. A warm check
+reports parsed and cached file counts on its first summary line. `IMPORTS`, `CALLS`, and `HANDLES` edges are rebuilt in
+memory per run. Calls that cannot be resolved are counted per file and are not guessed.
+
+TypeScript imports resolve relative files, `index.*`, and the nearest `tsconfig.json` `paths` aliases. C# calls use
+receiver types and DI registrations; one implementation is `exact`, several are `candidate`. `HANDLES` connects a route
+to its action. `check --json` includes edges touching changed symbols, including depth-one callers and callees.
+
+`pg callers <anchor> [--depth N]` prints the callers tree (depth defaults to 1 and is capped at 3). Add `--json` for
+machine-readable caller anchors, statuses, and call lines. Probe clones copy the project's index cache before warm
+probes; a probe may set `cold: true` to measure a cold index.
+
 ## `twins.json`
 
 `groups` contains `{ id, policy, members, note }`; policies are `keep-in-sync`, `consolidate`, or

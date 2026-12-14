@@ -11,6 +11,7 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'csharp';
+export const version = '2';
 export const extensions = ['.cs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
@@ -28,6 +29,7 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
       bodyTokens: bodyTokens(safe, type.start, type.bodyClose >= 0 ? type.bodyClose : raw.length),
     });
   }
+
   for (const method of idx.methods) {
     const start = method.body?.open ?? method.nameIdx;
     const end = method.body?.close ?? raw.length;
@@ -48,6 +50,47 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
     });
   }
   return result;
+}
+
+export function facts(rel, raw, sanitizeFn = sanitize) {
+  const idx = indexCSharp([{ rel, raw }]);
+  const symbolsResult = symbols(rel, raw, sanitizeFn);
+  const callSites = [];
+  for (const method of idx.methods) {
+    const analysis = analyseMethod(idx, method);
+    for (const call of analysis.calls) {
+      if (call.skip || BCL_STATIC.has(call.recvText?.split('.')[0]) || NOISE_METHODS.has(call.name)) continue;
+      callSites.push({
+        enclosing: `${method.typeName}.${method.name}`,
+        name: call.name,
+        receiver: call.recvText,
+        receiverType: receiverType(idx, method.type, call.recvText),
+        line: call.line,
+      });
+    }
+  }
+  return {
+    symbols: symbolsResult,
+    imports: [],
+    callSites,
+    metadata: {
+      types: idx.types.map((type) => ({
+        name: type.name,
+        fields: [...type.fields.entries()].map(([name, value]) => ({ name, type: value.type })),
+        ctor: type.ctor?.params?.map((param) => ({ name: param.name, type: param.type })) ?? [],
+      })),
+      registrations: idx.registrations.map(({ iface, impl }) => ({ iface, impl })),
+    },
+  };
+}
+
+function receiverType(idx, type, receiver) {
+  if (!receiver) return null;
+  const first = receiver.replace(/^this\./, '').split('.')[0];
+  const field = type?.fields?.get(first);
+  if (field) return field.type;
+  const parameter = type?.ctor?.params?.find((item) => item.name === first);
+  return parameter?.type ?? null;
 }
 
 // Words that look like calls (`if (`, `return (`) but are not method invocations.

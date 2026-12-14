@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
-import { mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -20,6 +21,16 @@ async function clone(root) {
   return dir;
 }
 
+export async function copyProbeCache(source, destination, probe = {}) {
+  if (probe.cold) return false;
+  const from = join(source, '.graph', 'out', 'index-cache.json');
+  if (!existsSync(from)) return false;
+  const to = join(destination, '.graph', 'out', 'index-cache.json');
+  await mkdir(join(destination, '.graph', 'out'), { recursive: true });
+  await copyFile(from, to);
+  return true;
+}
+
 function parseArgs(argv) {
   const args = { only: null, verbose: false };
   for (let i = 0; i < argv.length; i++) {
@@ -35,6 +46,7 @@ async function runOne(root, probe, verbose) {
   let cloneRoot;
   try {
     cloneRoot = await clone(root);
+    await copyProbeCache(root, cloneRoot, probe);
     await probe.edit(cloneRoot, createProbeKit());
     const result = command(process.execPath, [
       join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'check', '--root', cloneRoot, '--base', 'HEAD', ...(probe.args ?? []),

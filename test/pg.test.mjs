@@ -15,6 +15,8 @@ import { auditDuplicates, findDuplicates } from '../core/dups.mjs';
 import { runPlugins, compareFlowPlan, rangesTouch } from '../core/plugins.mjs';
 import { renderSummary } from '../core/report.mjs';
 import { copyFunction, insertInFunction } from '../core/probe-kit.mjs';
+import { buildProjectGraph } from '../core/graph.mjs';
+import { callersTree } from '../core/callers.mjs';
 
 test('git-diff parses added and deleted line ranges', () => {
   const diff = [
@@ -674,4 +676,208 @@ test('engine-local: a copy is found even when the new function has a token no ot
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('cache: an unchanged file is not parsed again', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graph-cache-'));
+  try {
+    await mkdir(join(root, '.graph', 'out'), { recursive: true });
+    await writeFile(join(root, 'a.ts'), 'export function a() { return 1; }\n');
+    let parses = 0;
+    const plugin = {
+      id: 'fake', version: '1', extensions: ['.ts'],
+      facts(rel, raw) { parses++; return { symbols: [{ name: 'a', kind: 'Function', filePath: rel, startLine: 1, endLine: 1, isExported: true }], imports: [], callSites: [], rawLength: raw.length }; },
+    };
+    const config = { codeExtensions: ['.ts'], exclude: [], testGlobs: [], pageGlobs: [] };
+    const first = createLocalEngine({ root, config, plugins: [plugin] });
+    await first.index();
+    const second = createLocalEngine({ root, config, plugins: [plugin] });
+    const stats = await second.index();
+    assert.equal(parses, 1);
+    assert.equal(stats.cached, 1);
+    assert.equal(stats.parsed, 0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('cache: a changed file and a bumped plugin version are parsed again', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graph-cache-change-'));
+  try {
+    await mkdir(join(root, '.graph', 'out'), { recursive: true });
+    await writeFile(join(root, 'a.ts'), 'export function a() { return 1; }\n');
+    let parses = 0;
+    const plugin = { id: 'fake', version: '1', extensions: ['.ts'], facts: (rel) => {
+      parses++; return { symbols: [{ name: 'a', kind: 'Function', filePath: rel, startLine: 1, endLine: 1, isExported: true }], imports: [], callSites: [] };
+    } };
+    const config = { codeExtensions: ['.ts'], exclude: [], testGlobs: [], pageGlobs: [] };
+    await createLocalEngine({ root, config, plugins: [plugin] }).index();
+    await writeFile(join(root, 'a.ts'), 'export function a() { return 2; }\n');
+    await createLocalEngine({ root, config, plugins: [plugin] }).index();
+    const bumped = { ...plugin, version: '2' };
+    await createLocalEngine({ root, config, plugins: [bumped] }).index();
+    assert.equal(parses, 3);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('cache: a corrupt cache file is rebuilt, not fatal', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graph-cache-corrupt-'));
+  try {
+    await mkdir(join(root, '.graph', 'out'), { recursive: true });
+    await writeFile(join(root, '.graph', 'out', 'index-cache.json'), '{not json');
+    await writeFile(join(root, 'a.ts'), 'export function a() { return 1; }\n');
+    const engine = createLocalEngine({ root, config: { codeExtensions: ['.ts'], exclude: [], testGlobs: [], pageGlobs: [] } });
+    const stats = await engine.index();
+    assert.equal(stats.parsed, 1);
+    assert.equal((await engine.allSymbols()).some((s) => s.name === 'a'), true);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('imports: relative, index and tsconfig paths alias resolve; a bare package is not an edge', async () => {
+  const facts = [
+    { filePath: 'src/a.ts', symbols: [{ name: 'a', kind: 'Function', filePath: 'src/a.ts' }], imports: [
+      { imported: 'b', local: 'b', from: './b' }, { imported: 'c', local: 'c', from: './dir' },
+      { imported: 'd', local: 'd', from: '@lib/d' }, { imported: 'x', local: 'x', from: 'react' },
+    ], callSites: [] },
+    { filePath: 'src/b.ts', symbols: [{ name: 'b', kind: 'Function', filePath: 'src/b.ts' }], imports: [], callSites: [] },
+    { filePath: 'src/dir/index.ts', symbols: [{ name: 'c', kind: 'Function', filePath: 'src/dir/index.ts' }], imports: [], callSites: [] },
+    { filePath: 'lib/d.ts', symbols: [{ name: 'd', kind: 'Function', filePath: 'lib/d.ts' }], imports: [], callSites: [] },
+  ];
+  const graph = buildProjectGraph(facts, { root: '', files: new Set(facts.map((f) => f.filePath)), tsconfigs: new Map([['src/a.ts', { baseUrl: '.', paths: { '@lib/*': ['lib/*'] } }]]) });
+  assert.equal(graph.edges.filter((e) => e.kind === 'IMPORTS').length, 3);
+  assert.equal(graph.edges.some((e) => e.to === 'lib/d.ts'), true);
+  assert.equal(graph.edges.some((e) => e.to === 'react'), false);
+});
+
+test('calls ts: imported function, same-file function and exported-object member are edges; an unknown name is unresolved', () => {
+  const graph = buildProjectGraph([
+    { filePath: 'a.ts', symbols: [
+      { name: 'run', kind: 'Function', filePath: 'a.ts' }, { name: 'local', kind: 'Function', filePath: 'a.ts' },
+      { name: 'enqueue', kind: 'Method', className: 'api', filePath: 'a.ts' },
+    ], imports: [{ imported: 'helper', local: 'helper', from: './b' }], callSites: [
+      { enclosing: 'run', name: 'helper', receiver: null, line: 2 },
+      { enclosing: 'run', name: 'local', receiver: null, line: 3 },
+      { enclosing: 'run', name: 'enqueue', receiver: 'api', line: 4 },
+      { enclosing: 'run', name: 'missing', receiver: null, line: 5 },
+    ] },
+    { filePath: 'b.ts', symbols: [{ name: 'helper', kind: 'Function', filePath: 'b.ts' }], imports: [], callSites: [] },
+  ]);
+  const calls = graph.edges.filter((e) => e.kind === 'CALLS');
+  assert.equal(calls.length, 3);
+  assert.equal(graph.unresolvedByFile.get('a.ts'), 1);
+});
+
+test('calls ts: two files exporting the same name do not produce a guessed edge', () => {
+  const graph = buildProjectGraph([
+    { filePath: 'a.ts', symbols: [{ name: 'run', kind: 'Function', filePath: 'a.ts' }], imports: [], callSites: [{ enclosing: 'run', name: 'helper', line: 2 }] },
+    { filePath: 'b.ts', symbols: [{ name: 'helper', kind: 'Function', filePath: 'b.ts' }], imports: [], callSites: [] },
+    { filePath: 'c.ts', symbols: [{ name: 'helper', kind: 'Function', filePath: 'c.ts' }], imports: [], callSites: [] },
+  ]);
+  assert.equal(graph.edges.filter((e) => e.kind === 'CALLS').length, 0);
+});
+
+test('calls cs: a field-injected interface with one registration resolves to the implementation', () => {
+  const graph = buildProjectGraph([
+    { filePath: 'Controller.cs', symbols: [
+      { name: 'Go', kind: 'Method', className: 'Controller', filePath: 'Controller.cs' },
+    ], imports: [], callSites: [{ enclosing: 'Controller.Go', name: 'Run', receiver: '_service', receiverType: 'IService', line: 8 }], metadata: { types: [{ name: 'Controller', fields: [{ name: '_service', type: 'IService' }] }], registrations: [] } },
+    { filePath: 'Service.cs', symbols: [{ name: 'Run', kind: 'Method', className: 'Service', filePath: 'Service.cs' }], imports: [], callSites: [], metadata: { types: [{ name: 'Service', fields: [] }], registrations: [] } },
+  ], { registrations: [{ iface: 'IService', impl: 'Service' }] });
+  assert.equal(graph.edges.find((e) => e.kind === 'CALLS').to, 'Service.cs#Service.Run');
+  assert.equal(graph.edges.find((e) => e.kind === 'CALLS').status, 'exact');
+});
+
+test('calls cs: two registrations give candidate edges', () => {
+  const graph = buildProjectGraph([
+    { filePath: 'A.cs', symbols: [{ name: 'Go', kind: 'Method', className: 'A', filePath: 'A.cs' }], imports: [], callSites: [{ enclosing: 'A.Go', name: 'Run', receiver: '_service', receiverType: 'IService', line: 4 }], metadata: { types: [], registrations: [] } },
+    { filePath: 'B.cs', symbols: [{ name: 'Run', kind: 'Method', className: 'B', filePath: 'B.cs' }], imports: [], callSites: [], metadata: { types: [], registrations: [] } },
+    { filePath: 'C.cs', symbols: [{ name: 'Run', kind: 'Method', className: 'C', filePath: 'C.cs' }], imports: [], callSites: [], metadata: { types: [], registrations: [] } },
+  ], { registrations: [{ iface: 'IService', impl: 'B' }, { iface: 'IService', impl: 'C' }] });
+  assert.deepEqual(graph.edges.filter((e) => e.kind === 'CALLS').map((e) => e.status).sort(), ['candidate', 'candidate']);
+});
+
+test('calls cs: a BCL call is not an edge', () => {
+  const graph = buildProjectGraph([
+    { filePath: 'A.cs', symbols: [{ name: 'Go', kind: 'Method', className: 'A', filePath: 'A.cs' }], imports: [], callSites: [{ enclosing: 'A.Go', name: 'ToString', receiver: 'value', receiverType: 'string', line: 4 }], metadata: { types: [], registrations: [] } },
+  ]);
+  assert.equal(graph.edges.filter((e) => e.kind === 'CALLS').length, 0);
+  assert.equal(graph.unresolvedByFile.get('A.cs'), 0);
+});
+
+test('handles: a route has a HANDLES edge to its action', () => {
+  const graph = buildProjectGraph([{ filePath: 'C.cs', symbols: [
+    { name: '/api/orders', kind: 'Route', method: 'GET', filePath: 'C.cs', handler: 'OrdersController.List' },
+    { name: 'List', kind: 'Method', className: 'OrdersController', filePath: 'C.cs' },
+  ], imports: [], callSites: [] }]);
+  assert.deepEqual(graph.edges.find((e) => e.kind === 'HANDLES'), {
+    kind: 'HANDLES', from: 'GET /api/orders', to: 'C.cs#OrdersController.List', status: 'exact',
+  });
+});
+
+test('check: a changed symbol line shows callers N with at most 3 anchors, changed callers first', async () => {
+  const result = await runCheck({
+    ...fakeContext({
+      diff: { files: new Map([['a.ts', { path: 'a.ts', added: [[1, 1]], deleted: [], newFile: false }]]), changedFiles: ['a.ts'], removedFiles: [] },
+      symbols: [{ name: 'target', kind: 'Function', filePath: 'a.ts', startLine: 1, endLine: 2, isExported: true }],
+      source: new Map([['a.ts', 'export function target() {}\n']]),
+      graph: { edges: [
+        { kind: 'CALLS', from: 'a.ts#callerChanged', to: 'a.ts#target', status: 'exact', line: 3 },
+        { kind: 'CALLS', from: 'a.ts#caller1', to: 'a.ts#target', status: 'exact', line: 4 },
+        { kind: 'CALLS', from: 'a.ts#caller2', to: 'a.ts#target', status: 'exact', line: 5 },
+        { kind: 'CALLS', from: 'a.ts#caller3', to: 'a.ts#target', status: 'exact', line: 6 },
+      ] },
+      changedAnchors: new Set(['a.ts#callerChanged']),
+      noIndex: true,
+    }),
+  });
+  assert.match(result.summary, /callers 4: a\.ts#callerChanged, a\.ts#caller1, a\.ts#caller2/);
+});
+
+test('check: caller not reviewed fires for a changed internal symbol called by an unchanged surface node, not for a surface one', async () => {
+  const result = await runCheck({
+    ...fakeContext({
+      diff: { files: new Map([['a.ts', { path: 'a.ts', added: [[1, 1]], deleted: [], newFile: false }]]), changedFiles: ['a.ts'], removedFiles: [] },
+      symbols: [{ name: 'helper', kind: 'Function', filePath: 'a.ts', startLine: 1, endLine: 1, isExported: false }],
+      source: new Map([['a.ts', 'function helper() {}\n\n\nexport function PublicApi() {}\n']]),
+      graph: { edges: [{ kind: 'CALLS', from: 'a.ts#PublicApi', to: 'a.ts#helper', status: 'exact', line: 4 }] },
+      allSymbols: [{ name: 'PublicApi', kind: 'Function', filePath: 'a.ts', startLine: 4, endLine: 4, isExported: true }],
+      noIndex: true,
+    }),
+  });
+  assert.match(result.warnings.join('\n'), /caller not reviewed: a\.ts#helper is called by 1 unchanged surface nodes/);
+});
+
+test('callers: depth 2 prints a two-level tree and stops at 3', () => {
+  const graph = { edges: [
+    { kind: 'CALLS', from: 'a#one', to: 'a#target', status: 'exact', line: 2 },
+    { kind: 'CALLS', from: 'a#two', to: 'a#one', status: 'candidate', line: 3 },
+    { kind: 'CALLS', from: 'a#three', to: 'a#two', status: 'exact', line: 4 },
+    { kind: 'CALLS', from: 'a#four', to: 'a#three', status: 'exact', line: 5 },
+  ] };
+  const tree = callersTree(graph, 'a#target', 3);
+  assert.deepEqual(tree.map((x) => x.anchor), ['a#one', 'a#two', 'a#three']);
+  assert.equal(tree.some((x) => x.anchor === 'a#four'), false);
+});
+
+test('probe: the runner copies the project index cache into a warm clone unless the probe is cold', async () => {
+  const source = await mkdtemp(join(tmpdir(), 'graph-probe-cache-'));
+  try {
+    await mkdir(join(source, '.graph', 'out'), { recursive: true });
+    await writeFile(join(source, '.graph', 'out', 'index-cache.json'), '{}');
+    const { copyProbeCache } = await import('../core/probe.mjs');
+    const clone = await mkdtemp(join(tmpdir(), 'graph-probe-clone-'));
+    try {
+      await mkdir(join(clone, '.graph', 'out'), { recursive: true });
+      assert.equal(await copyProbeCache(source, clone, {}), true);
+      assert.equal(await copyProbeCache(source, clone, { cold: true }), false);
+    } finally { await rm(clone, { recursive: true, force: true }); }
+  } finally { await rm(source, { recursive: true, force: true }); }
+});
+
+test('summary: the first line reports parsed and cached file counts', () => {
+  const summary = renderSummary({ base: 'HEAD', engine: 'local', surface: [], internal: [], counts: { added: 0, modified: 0 }, warnings: [], infos: [], pluginLines: [], anchorResolved: 0, anchorTotal: 0, exitCode: 0, indexSummary: { files: 4, parsed: 1, cached: 3 } });
+  assert.match(summary.split('\n')[0], /^check .*index 4 files \(1 parsed, 3 cached\)/);
+});
+
+test('cache: the summary of a warm second run reports 0 parsed for an unchanged tree', () => {
+  const summary = renderSummary({ base: 'HEAD', engine: 'local', surface: [], internal: [], counts: { added: 0, modified: 0 }, warnings: [], infos: [], pluginLines: [], anchorResolved: 0, anchorTotal: 0, exitCode: 0, indexSummary: { files: 10, parsed: 0, cached: 10 } });
+  assert.match(summary, /index 10 files \(0 parsed, 10 cached\)/);
 });

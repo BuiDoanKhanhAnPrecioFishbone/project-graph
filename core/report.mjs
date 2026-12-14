@@ -1,10 +1,20 @@
 export function renderSummary(result, maxLines = 30) {
-  const lines = [`check · base ${result.base} · engine ${result.engine ?? 'gitnexus'} · ${result.surface.length} surface changed (${result.counts.added} added, ${result.counts.modified} modified) · ${result.internal.length} internal · ${result.durationSeconds ?? 0} s`];
-  const nodes = [...result.planActual, ...result.planMissing];
+  const surface = result.surface ?? [];
+  const internal = result.internal ?? [];
+  const actualByAnchor = new Map([...surface, ...internal].map((node) => [node.anchor, node]));
+  const index = result.indexSummary ? ` · index ${result.indexSummary.files} files (${result.indexSummary.parsed} parsed, ${result.indexSummary.cached} cached)` : '';
+  const counts = result.counts ?? { added: 0, modified: 0 };
+  const lines = [`check · base ${result.base} · engine ${result.engine ?? 'gitnexus'} · ${surface.length} surface changed (${counts.added} added, ${counts.modified} modified) · ${internal.length} internal${index} · ${result.durationSeconds ?? 0} s`];
+  const planned = result.planActual ?? [];
+  const missing = result.planMissing ?? [];
+  const nodes = planned.length || missing.length
+    ? [...planned.map((node) => ({ ...node, callers: actualByAnchor.get(node.anchor)?.callers })), ...missing]
+    : [...surface, ...internal];
   for (const node of nodes) {
     const marker = node.change === 'added' ? '+' : node.change === 'removed' ? '-' : '~';
     const status = node.status ? ` ${node.status}` : '';
-    lines.push(`  ${marker} ${node.anchor}${status}`);
+    const callers = node.callers?.length ? ` (callers ${node.callers.length}: ${node.callers.slice(0, 3).map((caller) => caller.anchor).join(', ')})` : '';
+    lines.push(`  ${marker} ${node.anchor}${status}${callers}`);
   }
   for (const node of result.changedInternalTwins ?? []) {
     const marker = node.change === 'added' ? '+' : '~';

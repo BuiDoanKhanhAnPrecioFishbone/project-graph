@@ -34,7 +34,9 @@ Phase 1 of the [roadmap](docs/ROADMAP.md): the `check`, `dups` and `probe` comma
 ## Design in one paragraph
 
 A dependency-free Node core (delta, plan compare, twins, duplicate scan, per-file cache) and one plugin per language
-(C#, TypeScript first). Each project keeps its own data in `.graph/`, committed with its code. What one project learns
+(C#, TypeScript first). Each project keeps its own data in `.graph/`, committed with its code. The local engine keeps a
+content-hash index cache in `.graph/out/index-cache.json` and builds `IMPORTS`, `CALLS` and `HANDLES` edges in memory.
+What one project learns
 (a plugin, a stack preset, a false-positive pattern, a probe for a real defect, a solution) starts in that project and is
 promoted to the core once proven. So each new project starts stronger than the one before.
 
@@ -49,6 +51,7 @@ Node 24 or later, no dependencies. In a clone of this repo run `npm link` to get
 pg check [--base REF] [--plan ID] [--step N] [--json]   after each step: the graph delta against the plan
 pg dups [--top N]                                        audit the whole project for near-duplicate functions
 pg probe [--verbose] [--only P1,P3]                      run the project's probes on a throwaway clone
+pg callers <anchor> [--depth N] [--json]                 show callers up to depth 3
 ```
 
 Exit codes: 0 clean, 1 warnings, 3 a broken twin anchor or flow invariant, 2 a tool error. A project keeps its data in
