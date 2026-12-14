@@ -37,3 +37,7 @@ A dependency-free Node core (delta, plan compare, twins, duplicate scan, per-fil
 (C#, TypeScript first). Each project keeps its own data in `.graph/`, committed with its code. What one project learns
 (a plugin, a stack preset, a false-positive pattern, a probe for a real defect, a solution) starts in that project and is
 promoted to the core once proven. So each new project starts stronger than the one before.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
