@@ -7,10 +7,13 @@ import { main as dupsMain } from '../core/dups-cli.mjs';
 import { main as probeMain } from '../core/probe.mjs';
 import { main as sampleMain } from '../core/sample.mjs';
 import { main as callersMain } from '../core/callers.mjs';
+import { planMain } from '../core/plan-cli.mjs';
+import { captureMain } from '../core/capture.mjs';
+import { hookMain } from '../core/hook.mjs';
 
 export function usage() {
   return [
-    'Usage: pg <check|dups|callers|probe|sample> [options]',
+    'Usage: pg <check|dups|callers|probe|sample|plan|capture|hook> [options]',
     '  pg check [--root DIR] [--base REF] [--plan ID] [--step N] [--json]',
     '  pg dups [--root DIR] [--top N] [--min-body X]',
     '  pg probe [--root DIR] [--verbose] [--only P1,P3]',
@@ -30,6 +33,9 @@ export async function main(argv = process.argv.slice(2)) {
   if (command === 'probe') return probeMain(args);
   if (command === 'sample') return sampleMain(args);
   if (command === 'callers') return callersMain(args);
+  if (command === 'plan') return planMain(args);
+  if (command === 'capture') return captureMain(args);
+  if (command === 'hook') return hookMain(args);
   process.stderr.write(`Unknown command ${command}\n${usage()}\n`);
   return 2;
 }

@@ -11,7 +11,7 @@ Every phase ends at a gate. The next phase starts only when the gate is met. The
 | 0. M1 in the pilot (in progress) | `check`: delta, plan compare, twins, duplicate scan, C# routes, flows touched; local engine, no external indexer | 8/8 probes on the pilot's real code; a check with a change under 20 s |
 | 1. Own repo | Move the core and the C#/TS readers here; the pilot keeps only `.graph/`; install the CLI once per machine | The pilot's probes pass when run from this repo; no pilot-specific code here |
 | 2. Own engine | `CALLS`, `HANDLES` and `IMPORTS` edges; a per-file content-hash cache; `check` shows the callers of changed symbols | Callers are right on probes; no third-party indexer in the loop |
-| 3. Full loop | `plan` with an impact block, `capture`, `promote`, an agent skill (SKILL.md, Claude Code hooks), brief templates for worker agents | One real feature of the pilot goes through plan, check and capture |
+| 3. Full loop | `plan` with an impact block, `capture`, an agent skill (SKILL.md, Claude Code hooks), brief templates for worker agents | One real feature of the pilot goes through plan, check and capture |
 | 4. View | A UI for one step's delta: plan against actual, surface nodes, flows touched, twins out of sync | Reviewing a step in the UI is faster than reading its diff |
 | 5. Second project | A different stack: new language plugin, presets, solution recall from the pilot | Set-up in under a day; at least one solution reused |
 | 6. Knowledge hub | User-level `~/.project-graph/` (project list, solution library, check log), probe and preset libraries, packaging | A third project set up in under an hour |
@@ -20,7 +20,7 @@ Every phase ends at a gate. The next phase starts only when the gate is met. The
 
 | Layer | Location | Holds |
 | --- | --- | --- |
-| Core | this repo, `core/` | CLI (`init`, `plan`, `check`, `view`, `capture`, `promote`), delta, plan compare, twins, duplicate scan, cache |
+| Core | this repo, `core/` | CLI (`plan`, `check`, `capture`, `hook`, `dups`, `probe`, `sample`, `callers`), delta, plan compare, twins, duplicate scan, cache |
 | Language plugins | this repo, `plugins/lang-*` | symbols, routes and call edges for one stack |
 | Domain plugins | this repo, `plugins/*` | flow overlays, business rules; they start in a project and move here when reusable |
 | Agent skill | this repo, `skill/` | SKILL.md, hooks, brief templates |
@@ -50,6 +50,9 @@ The core knows nothing about any one project. Anything specific lives in that pr
 | Solutions recalled from another project and used | at least 1 in the second project |
 
 If these do not improve after the second project, stop and review the design before building more.
+
+In phase 3, `promote` moves to phase 5 because the roadmap promotes only what a second project needs. Solution records
+live in `.graph/solutions/<id>.json` and contain a candidate status, resolving anchors, and capture evidence.
 
 ## Lessons so far (pilot)
 

@@ -11,6 +11,7 @@ Projects keep graph data in `.graph/`.
 - `testGlobs`: files whose symbols are internal.
 - `dup`: `minLines`, `bodyThreshold`, `nameBodyThreshold`, and optional `exclude` patterns.
 - `plugins`: objects with `id`, `module`, and `when`; modules export `run(...)`.
+- `hook`: optional Stop-hook settings. `stop` is `"warnings"` by default and may be `"violations"`; `timeoutSeconds` defaults to 90. The hook reads `cwd` and `stop_hook_active`, runs the active plan when present, and never blocks malformed input, a missing `.graph/`, a clean tree at its base, a timeout, or a tool error.
 
 The local engine indexes each file into `{ symbols, imports, callSites }` facts. It stores SHA-1 hashes and plugin
 versions in `.graph/out/index-cache.json`; corrupt or stale caches are discarded and rebuilt atomically. A warm check
@@ -34,7 +35,8 @@ one provenance kind.
 
 `pg callers <anchor> [--depth N]` prints the callers tree (depth defaults to 1 and is capped at 3). Add `--json` for
 machine-readable caller anchors, statuses, and call lines. Probe clones copy the project's index cache before warm
-probes; a probe may set `cold: true` to measure a cold index.
+probes; a probe may set `cold: true` to measure a cold index. The optional `command` field is an argv array replacing
+the default `check --root {root} --base HEAD` command; `{root}` tokens become the temporary clone path.
 
 ## `twins.json`
 
@@ -46,10 +48,18 @@ probes; a probe may set `cold: true` to measure a cold index.
 Plans under `.graph/plans/<id>/plan.json` contain `id`, `goal`, and `steps`. Each step has `n`, optional `flows`,
 `delta.add`, `delta.modify`, `delta.remove`, and optional `reuse` anchors.
 
+`pg plan impact` records callers, twins, flows, similarity hints and solution candidates in `impact.json`. `pg capture`
+records the check and prediction result in `steps/<N>.json` and `log.jsonl`. Similarity hints are name-based: camelCase,
+PascalCase, snake_case and kebab-case names are tokenized and compared by Jaccard similarity (at least 0.5). Test files
+are excluded. This can miss identical bodies with different names and can suggest unrelated symbols with similar names.
+
+Solutions live in `.graph/solutions/<id>.json` with `{ "id", "title", "problem", "status": "candidate", "anchors", "evidence" }`.
+`pg capture solution` creates one; `pg capture --solution` attaches a step record as evidence.
+
 ## `probes.mjs`
 
-The default export is an array of probes. Each probe has `name`, an async `edit(root, kit)` function, optional
-`args`, `expect` and `notExpect` regular-expression strings, expected `exit`, and optional `maxSeconds`.
+The default export is an array of probes. Each probe has `name`, an async `edit(root, kit)` function, optional `args`,
+`command`, `expect` and `notExpect` regular-expression strings, expected `exit`, and optional `maxSeconds`.
 
 ## Checking the edges by hand
 

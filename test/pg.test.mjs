@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import { parseUnifiedDiff } from '../core/git-diff.mjs';
@@ -19,6 +20,11 @@ import { buildProjectGraph } from '../core/graph.mjs';
 import { callersTree } from '../core/callers.mjs';
 import { formatSampleEdge, sampleEdges } from '../core/sample.mjs';
 import { facts as csharpFacts } from '../plugins/lang-csharp/index.mjs';
+import { jaccard, nameTokens, planAnchors, planHash, planStep, selectedPlanSteps } from '../core/plan.mjs';
+import { probeArgv } from '../core/probe.mjs';
+import { actualAnchorList, prediction, syntheticDiff } from '../core/plan-cli.mjs';
+
+const PRODUCT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 test('git-diff parses added and deleted line ranges', () => {
   const diff = [
@@ -1298,4 +1304,116 @@ test('calls ts: a nested function declaration is not a call', async () => {
   const raw = 'export function Outer() {\n  async function inner(x: number) {\n    return x;\n  }\n  return 1;\n}\n';
   const sites = facts('src/a.ts', raw).callSites;
   assert.equal(sites.filter((site) => site.name === 'inner').length, 0);
+});
+
+test('plan: selectedPlanSteps selects the requested numbered step', () => {
+  const plan = { steps: [{ n: 1 }, { n: 2 }] };
+  assert.deepEqual(selectedPlanSteps(plan, 2).map((step) => step.n), [2]);
+});
+
+test('plan: selectedPlanSteps returns all steps when no step is supplied', () => {
+  assert.equal(selectedPlanSteps({ steps: [{ n: 1 }, { n: 2 }] }).length, 2);
+});
+
+test('plan: planAnchors deduplicates anchors across selected steps', () => {
+  const result = planAnchors({ steps: [{ n: 1, delta: { add: ['a#x'], modify: ['a#y'], remove: [] } }, { n: 2, delta: { add: ['a#x'], modify: [], remove: ['a#z'] } }] });
+  assert.deepEqual(result.add, ['a#x']);
+  assert.deepEqual(result.modify, ['a#y']);
+  assert.deepEqual(result.remove, ['a#z']);
+});
+
+test('plan: planAnchors includes reuse anchors', () => {
+  assert.deepEqual(planAnchors({ steps: [{ n: 1, delta: {}, reuse: ['a#x'] }] }, 1).reuse, ['a#x']);
+});
+
+test('plan: hash is stable when object keys are reordered', () => {
+  assert.equal(planHash({ b: 2, a: 1 }), planHash({ a: 1, b: 2 }));
+});
+
+test('plan: hash changes when a step changes', () => {
+  assert.notEqual(planHash({ steps: [{ n: 1 }] }), planHash({ steps: [{ n: 2 }] }));
+});
+
+test('plan: nameTokens splits camel, Pascal, snake and kebab names', () => {
+  assert.deepEqual([...nameTokens('OrderTotal_value-line')].sort(), ['line', 'order', 'total', 'value']);
+});
+
+test('plan: Jaccard similarity includes shared name tokens', () => {
+  assert.equal(jaccard('orderTotal', 'order_total'), 1);
+});
+
+test('plan: Jaccard rejects names below the similarity threshold', () => {
+  assert.ok(jaccard('orderTotal', 'invoiceDate') < 0.5);
+});
+
+test('plan: planStep rejects a missing step', () => {
+  assert.throws(() => planStep({ id: 'p', steps: [{ n: 1 }] }, 2), /no step 2/);
+});
+
+test('plan: planStep returns the requested step', () => {
+  assert.equal(planStep({ id: 'p', steps: [{ n: 1 }, { n: 2 }] }, 2).n, 2);
+});
+
+test('plan: synthetic diff marks modify and remove symbol ranges', () => {
+  const diff = syntheticDiff([
+    { filePath: 'src/a.ts', name: 'one', kind: 'Function', startLine: 3, endLine: 5 },
+    { filePath: 'src/a.ts', name: 'two', kind: 'Function', startLine: 8, endLine: 9 },
+  ], { delta: { modify: ['src/a.ts#one'], remove: ['src/a.ts#two'] } });
+  assert.deepEqual(diff.files.get('src/a.ts').added, [[3, 5], [8, 9]]);
+  assert.deepEqual(diff.changedFiles, ['src/a.ts']);
+});
+
+test('plan: synthetic diff ignores add-only anchors', () => {
+  const diff = syntheticDiff([], { delta: { add: ['src/new.ts#newFn'], modify: [], remove: [] } });
+  assert.equal(diff.files.size, 0);
+});
+
+test('capture: prediction reports hits, misses and extras', () => {
+  assert.deepEqual(prediction(['a', 'b'], ['b', 'c']), { hit: ['b'], missed: ['a'], extra: ['c'] });
+});
+
+test('capture: prediction handles empty lists', () => {
+  assert.deepEqual(prediction([], []), { hit: [], missed: [], extra: [] });
+});
+
+test('capture: actualAnchorList combines surface and internal nodes', () => {
+  assert.deepEqual(actualAnchorList({ surface: [{ anchor: 'a#surface' }], internal: [{ anchor: 'a#internal' }] }), ['a#surface', 'a#internal']);
+});
+
+test('probe: custom command replaces the default argv and substitutes the clone root', () => {
+  assert.deepEqual(probeArgv({ command: ['plan', 'impact', '--root', '{root}'] }, 'C:\\tmp\\clone'), ['plan', 'impact', '--root', 'C:\\tmp\\clone']);
+});
+
+test('probe: default command includes check, base and clone root', () => {
+  assert.deepEqual(probeArgv({}, 'C:\\tmp\\clone'), ['check', '--root', 'C:\\tmp\\clone', '--base', 'HEAD']);
+});
+
+test('hook: stop_hook_active exits without output', () => {
+  const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'hook', 'stop'], {
+    cwd: PRODUCT_ROOT, input: JSON.stringify({ cwd: PRODUCT_ROOT, stop_hook_active: true }), encoding: 'utf8',
+  });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, '');
+});
+
+test('hook: a cwd without graph data exits without output', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graph-hook-no-graph-'));
+  try {
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'hook', 'stop'], {
+      cwd: root, input: JSON.stringify({ cwd: root, stop_hook_active: false }), encoding: 'utf8',
+    });
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout, '');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('plan: plan new writes a non-overwriting skeleton', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graph-plan-new-'));
+  try {
+    const { planMain } = await import('../core/plan-cli.mjs');
+    assert.equal(await planMain(['new', 'new-plan', '--goal', 'test', '--root', root]), 0);
+    const plan = JSON.parse(await readFile(join(root, '.graph', 'plans', 'new-plan', 'plan.json'), 'utf8'));
+    assert.equal(plan.steps[0].n, 1);
+    await assert.rejects(() => planMain(['new', 'new-plan', '--goal', 'again', '--root', root]), /already exists/);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 const routePattern = /^([a-z]+)\s+(.+)$/i;
 
 function anchorMatches(actual, planned) {
@@ -43,4 +47,58 @@ export function comparePlan(actualNodes, plan, step, allChangedNodes = actualNod
     plannedMissing,
     exitCode: actual.some((n) => n.status === 'NOT PLANNED') || plannedMissing.length ? 1 : 0,
   };
+}
+
+export function selectedPlanSteps(plan, step) {
+  const steps = plan?.steps ?? [];
+  return step == null ? steps : steps.filter((item) => Number(item.n) === Number(step));
+}
+
+export function planAnchors(plan, step) {
+  const selected = selectedPlanSteps(plan, step);
+  return {
+    add: [...new Set(selected.flatMap((item) => item.delta?.add ?? []))],
+    modify: [...new Set(selected.flatMap((item) => item.delta?.modify ?? []))],
+    remove: [...new Set(selected.flatMap((item) => item.delta?.remove ?? []))],
+    reuse: [...new Set(selected.flatMap((item) => item.reuse ?? []))],
+  };
+}
+
+function normalized(value) {
+  if (Array.isArray(value)) return value.map(normalized);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, normalized(value[key])]));
+}
+
+export function planHash(plan) {
+  return createHash('sha1').update(JSON.stringify(normalized(plan))).digest('hex');
+}
+
+export function readPlan(root, id) {
+  const path = join(root, '.graph', 'plans', id, 'plan.json');
+  if (!existsSync(path)) throw new Error(`Missing plan: ${id}`);
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+export function planStep(plan, step) {
+  const selected = selectedPlanSteps(plan, step);
+  if (!selected.length) throw new Error(`Plan ${plan.id ?? '<unknown>'} has no step ${step}`);
+  return selected[0];
+}
+
+export function nameTokens(name) {
+  return new Set(String(name ?? '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .split(/[^A-Za-z0-9]+/)
+    .map((token) => token.toLowerCase())
+    .filter(Boolean));
+}
+
+export function jaccard(left, right) {
+  const a = nameTokens(left);
+  const b = nameTokens(right);
+  const union = new Set([...a, ...b]).size;
+  if (!union) return 0;
+  return [...a].filter((token) => b.has(token)).length / union;
 }

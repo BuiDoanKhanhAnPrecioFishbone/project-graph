@@ -14,6 +14,11 @@ function command(name, args, cwd) {
   return spawnSync(name, args, { cwd, encoding: 'utf8', windowsHide: true });
 }
 
+export function probeArgv(probe, cloneRoot) {
+  const argv = probe.command ?? ['check', '--root', '{root}', '--base', 'HEAD', ...(probe.args ?? [])];
+  return argv.map((arg) => String(arg).replaceAll('{root}', cloneRoot));
+}
+
 async function clone(root) {
   const dir = await mkdtemp(join(tmpdir(), 'project-graph-probe-'));
   const result = command('git', ['clone', '--quiet', '--no-hardlinks', root, dir], process.cwd());
@@ -48,9 +53,7 @@ async function runOne(root, probe, verbose) {
     cloneRoot = await clone(root);
     await copyProbeCache(root, cloneRoot, probe);
     await probe.edit(cloneRoot, createProbeKit());
-    const result = command(process.execPath, [
-      join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'check', '--root', cloneRoot, '--base', 'HEAD', ...(probe.args ?? []),
-    ], PRODUCT_ROOT);
+    const result = command(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), ...probeArgv(probe, cloneRoot)], PRODUCT_ROOT);
     const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
     const summary = output.split(/\r?\n/)[0] ?? '';
     const duration = Number(/· ([\d.]+) s$/.exec(summary)?.[1]);
@@ -62,7 +65,7 @@ async function runOne(root, probe, verbose) {
       process.stdout.write(`FAIL ${probe.name}: expected exit ${probe.exit ?? 1}, got ${result.status}\n${output}\n`);
       return false;
     }
-    process.stdout.write(`PASS ${probe.name} (check ${duration} s)\n`);
+    process.stdout.write(`PASS ${probe.name} (check ${duration} s${probe.cold ? '' : ', warm'})\n`);
     if (verbose) process.stdout.write(`${output}\n`);
     return true;
   } catch (error) {

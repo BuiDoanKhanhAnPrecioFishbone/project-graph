@@ -59,10 +59,16 @@ export async function runCheck(options = {}) {
     const internal = surfaced.filter((node) => !node.surface);
     for (const path of diff.removedFiles) surface.push({ anchor: path, filePath: path, kind: 'File', change: 'removed', surface: true });
 
-    const plan = options.plan ?? (options.planId
-      ? JSON.parse(readFileSync(join(root, '.graph', 'plans', options.planId, 'plan.json'), 'utf8'))
+    let activePlan = null;
+    if (!options.plan && !options.planId) {
+      activePlan = readJsonIfPresent(join(root, '.graph', 'out', 'active-plan.json'), null);
+    }
+    const effectivePlanId = options.planId ?? activePlan?.id;
+    const effectiveStep = options.step ?? activePlan?.step;
+    const plan = options.plan ?? (effectivePlanId
+      ? JSON.parse(readFileSync(join(root, '.graph', 'plans', effectivePlanId, 'plan.json'), 'utf8'))
       : null);
-    const planResult = comparePlan(surface, plan, options.step, [...surface, ...internal]);
+    const planResult = comparePlan(surface, plan, effectiveStep, [...surface, ...internal]);
     const twins = options.twins ?? readJsonIfPresent(join(root, '.graph', 'twins.json'), { groups: [], distinct: [] });
     const changedAnchors = new Set(surfaced.map((node) => node.anchor));
     const twinResult = await compareTwins(twins, changedAnchors, (anchor) => adapter.resolveAnchor(anchor));
@@ -74,7 +80,7 @@ export async function runCheck(options = {}) {
       .filter((node) => twinIdsByAnchor.has(node.anchor))
       .map((node) => ({ anchor: node.anchor, change: node.change, twinId: twinIdsByAnchor.get(node.anchor) }));
     const selectedSteps = plan
-      ? (options.step == null ? (plan.steps ?? []) : (plan.steps ?? []).filter((item) => Number(item.n) === Number(options.step)))
+    ? (effectiveStep == null ? (plan.steps ?? []) : (plan.steps ?? []).filter((item) => Number(item.n) === Number(effectiveStep)))
       : [];
     const reuse = [...new Set(selectedSteps.flatMap((item) => item.reuse ?? []))];
     let duplicateItems = [];
@@ -135,7 +141,7 @@ export async function runCheck(options = {}) {
       changedSymbols: changed,
       config,
       plan,
-      step: options.step,
+      step: effectiveStep,
     });
     const pluginWarnings = pluginReports.flatMap((report) => report.flowWarnings ?? []);
     const pluginInfos = pluginReports.flatMap((report) => report.flowInfos ?? []);
@@ -158,6 +164,9 @@ export async function runCheck(options = {}) {
     const anchorResolved = anchorTotal - twinResult.violations.length;
     const result = {
       base: options.base ?? 'HEAD',
+      planId: effectivePlanId,
+      planStep: effectiveStep,
+      planActive: Boolean(activePlan && !options.plan && !options.planId),
       engine,
       surface,
       internal,
@@ -186,10 +195,10 @@ export async function runCheck(options = {}) {
       const outDir = join(root, '.graph', 'out');
       mkdirSync(outDir, { recursive: true });
       writeFileSync(join(outDir, 'check.json'), `${JSON.stringify(result, null, 2)}\n`);
-      if (options.planId && options.step != null) {
-        const stepDir = join(root, '.graph', 'plans', options.planId);
+      if (effectivePlanId && effectiveStep != null) {
+        const stepDir = join(root, '.graph', 'plans', effectivePlanId);
         mkdirSync(stepDir, { recursive: true });
-        writeFileSync(join(stepDir, `step-${options.step}.check.json`), `${JSON.stringify(result, null, 2)}\n`);
+        writeFileSync(join(stepDir, `step-${effectiveStep}.check.json`), `${JSON.stringify(result, null, 2)}\n`);
       }
     }
     return result;

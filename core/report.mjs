@@ -4,7 +4,8 @@ export function renderSummary(result, maxLines = 30) {
   const actualByAnchor = new Map([...surface, ...internal].map((node) => [node.anchor, node]));
   const index = result.indexSummary ? ` · index ${result.indexSummary.files} files (${result.indexSummary.parsed} parsed, ${result.indexSummary.cached} cached)` : '';
   const counts = result.counts ?? { added: 0, modified: 0 };
-  const lines = [`check · base ${result.base} · engine ${result.engine ?? 'gitnexus'} · ${surface.length} surface changed (${counts.added} added, ${counts.modified} modified) · ${internal.length} internal${index} · ${result.durationSeconds ?? 0} s`];
+  const active = result.planActive ? ` · plan ${result.planId} step ${result.planStep} (active)` : '';
+  const lines = [`check · base ${result.base} · engine ${result.engine ?? 'gitnexus'} · ${surface.length} surface changed (${counts.added} added, ${counts.modified} modified) · ${internal.length} internal${index}${active} · ${result.durationSeconds ?? 0} s`];
   const planned = result.planActual ?? [];
   const missing = result.planMissing ?? [];
   const nodes = planned.length || missing.length

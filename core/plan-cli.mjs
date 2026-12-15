@@ -1,0 +1,218 @@
+#!/usr/bin/env node
+
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { createLocalEngine } from './engine-local.mjs';
+import { readGraphConfig } from './config.mjs';
+import { buildProjectGraph } from './graph.mjs';
+import { callersTree } from './callers.mjs';
+import { runPlugins } from './plugins.mjs';
+import {
+  jaccard, planAnchors, planHash, planStep, readPlan, selectedPlanSteps,
+} from './plan.mjs';
+
+function git(root, args) {
+  const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
+  if (result.status !== 0) throw new Error(result.stderr || `git ${args.join(' ')} failed`);
+  return result.stdout.trim();
+}
+
+function writeJson(path, value) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+function anchorFor(symbol) {
+  return symbol.kind === 'Route'
+    ? `${String(symbol.method ?? 'GET').toUpperCase()} ${symbol.name}`
+    : `${symbol.filePath}#${symbol.className ? `${symbol.className}.` : ''}${symbol.name}`;
+}
+
+function symbolMap(symbols) {
+  return new Map(symbols.map((symbol) => [anchorFor(symbol), symbol]));
+}
+
+function stepFiles(step) {
+  return [...new Set([
+    ...(step.delta?.add ?? []),
+    ...(step.delta?.modify ?? []),
+    ...(step.delta?.remove ?? []),
+    ...(step.reuse ?? []),
+  ].map((anchor) => anchor.split('#', 1)[0].replace(/^[A-Z]+\\s+/, '')))];
+}
+
+function syntheticDiff(symbols, step) {
+  const byAnchor = symbolMap(symbols);
+  const files = new Map();
+  for (const anchor of [...(step.delta?.modify ?? []), ...(step.delta?.remove ?? [])]) {
+    const symbol = byAnchor.get(anchor);
+    if (!symbol?.filePath) continue;
+    const existing = files.get(symbol.filePath) ?? {
+      path: symbol.filePath, added: [], deleted: [], newFile: false, removed: false,
+    };
+    existing.added.push([symbol.startLine, symbol.endLine]);
+    existing.deleted.push([symbol.startLine, symbol.endLine]);
+    files.set(symbol.filePath, existing);
+  }
+  return {
+    files,
+    changedFiles: [...files.keys()],
+    removedFiles: [],
+  };
+}
+
+function actualAnchorList(result) {
+  return [...(result.surface ?? []), ...(result.internal ?? [])].map((node) => node.anchor);
+}
+
+function prediction(planned, actual) {
+  const expected = new Set(planned ?? []);
+  const observed = new Set(actual ?? []);
+  return {
+    hit: [...expected].filter((item) => observed.has(item)),
+    missed: [...expected].filter((item) => !observed.has(item)),
+    extra: [...observed].filter((item) => !expected.has(item)),
+  };
+}
+
+export async function impact(root, id, stepNumber, json = false, base = 'HEAD') {
+  const plan = readPlan(root, id);
+  const step = planStep(plan, stepNumber ?? plan.steps?.[0]?.n);
+  const config = readGraphConfig(root);
+  const engine = createLocalEngine({ root, config });
+  const symbols = await engine.allSymbols({ snapshot: true });
+  const byAnchor = symbolMap(symbols);
+  const anchors = planAnchors(plan, step.n);
+  const violations = [];
+  for (const anchor of [...anchors.modify, ...anchors.remove, ...anchors.reuse]) {
+    if (!(await engine.resolveAnchor(anchor)).resolved) violations.push(`unresolved anchor: ${anchor}`);
+  }
+  for (const anchor of anchors.add) {
+    if ((await engine.resolveAnchor(anchor)).resolved) violations.push(`add anchor already exists: ${anchor}`);
+  }
+  const graph = await engine.projectGraph();
+  const callers = {};
+  for (const anchor of [...anchors.modify, ...anchors.remove]) {
+    const tree = callersTree(graph, anchor, 2, 5);
+    const changedFiles = new Set(stepFiles(step));
+    tree.sort((left, right) => Number(changedFiles.has(right.anchor.split('#', 1)[0])) -
+      Number(changedFiles.has(left.anchor.split('#', 1)[0])));
+    callers[anchor] = { count: tree.length, anchors: tree };
+  }
+  const twinData = existsSync(join(root, '.graph', 'twins.json'))
+    ? JSON.parse(readFileSync(join(root, '.graph', 'twins.json'), 'utf8')) : { groups: [] };
+  const twins = [];
+  const warnings = [];
+  const plannedSet = new Set([...anchors.add, ...anchors.modify, ...anchors.remove]);
+  for (const group of twinData.groups ?? []) {
+    const changed = (group.members ?? []).filter((anchor) => plannedSet.has(anchor));
+    if (!changed.length) continue;
+    twins.push({ id: group.id, policy: group.policy, members: group.members ?? [] });
+    if (group.policy === 'keep-in-sync') {
+      for (const anchor of changed) {
+        const missing = (group.members ?? []).filter((member) => !plannedSet.has(member));
+        if (missing.length) warnings.push(`twin ${group.id}: plan modifies ${anchor} but not ${missing[0]}`);
+      }
+    }
+  }
+  const diff = syntheticDiff(symbols, step);
+  const changedSymbols = [...(step.delta?.modify ?? []), ...(step.delta?.remove ?? [])]
+    .map((anchor) => byAnchor.get(anchor)).filter(Boolean);
+  const reports = await runPlugins({
+    root, base, diff, changed: diff.changedFiles, changedSymbols, config, plan, step: step.n,
+  });
+  const flows = reports.flatMap((report) => report.flowsTouched ?? []);
+  const flowLines = reports.flatMap((report) => report.flowsTouched?.length
+    ? [`flows: ${report.flowsTouched.map((flow) => flow.id).join(', ')}`] : ['flows: none']);
+  const similar = [];
+  for (const anchor of anchors.add) {
+    const name = anchor.split('#').at(-1)?.split('.').at(-1) ?? anchor;
+    const kind = name.includes('.') ? name.split('.').at(-1) : null;
+    const candidates = symbols
+      .filter((symbol) => !config.testGlobs?.some((glob) => glob.includes('test') && symbol.filePath.includes('test')))
+      .filter((symbol) => !kind || symbol.name)
+      .map((symbol) => ({ symbol, score: jaccard(name, symbol.name) }))
+      .filter((item) => item.score >= 0.5)
+      .sort((left, right) => right.score - left.score || anchorFor(left.symbol).localeCompare(anchorFor(right.symbol)))
+      .slice(0, 3);
+    similar.push(...candidates.map((item) => ({
+      anchor, similar: anchorFor(item.symbol), score: Number(item.score.toFixed(2)),
+    })));
+  }
+  const solutions = [];
+  const solutionsDir = join(root, '.graph', 'solutions');
+  if (existsSync(solutionsDir)) {
+    for (const file of (await import('node:fs')).readdirSync(solutionsDir)) {
+      if (!file.endsWith('.json')) continue;
+      const solution = JSON.parse(readFileSync(join(solutionsDir, file), 'utf8'));
+      const solutionAnchors = solution.anchors ?? [];
+      if (solutionAnchors.some((anchor) => plannedSet.has(anchor) ||
+        stepFiles(step).includes(anchor.split('#', 1)[0]))) solutions.push(solution);
+    }
+  }
+  const result = {
+    id, step: step.n, goal: plan.goal, base, head: git(root, ['rev-parse', 'HEAD']),
+    planHash: planHash(plan), anchors, callers, twins, flows, flowLines, similar, solutions,
+    warnings, violations,
+    lines: [
+      `plan ${id} step ${step.n}: ${plan.goal ?? ''}`,
+      ...[...anchors.modify, ...anchors.remove].map((anchor) =>
+        `modify/remove ${anchor} (callers ${callers[anchor]?.count ?? 0}: ${(callers[anchor]?.anchors ?? []).slice(0, 5).map((item) => item.anchor).join(', ') || 'none'})`),
+      ...twins.map((group) => `twin ${group.id}: ${group.policy}`),
+      ...similar.map((item) => `similar: ${item.similar} (name ${item.score.toFixed(2)})`),
+      ...flowLines,
+      ...solutions.map((solution) => `solution ${solution.id}: ${solution.title}`),
+      ...warnings.map((warning) => `! ${warning}`),
+      ...violations.map((violation) => `! ${violation}`),
+    ],
+    exitCode: violations.length ? 3 : warnings.length ? 1 : 0,
+  };
+  const record = { ...result, time: new Date().toISOString() };
+  writeJson(join(root, '.graph', 'plans', id, 'impact.json'), record);
+  process.stdout.write(json ? `${JSON.stringify(record, null, 2)}\n` : `${record.lines.join('\n')}\nexit ${record.exitCode}\n`);
+  return record.exitCode;
+}
+
+export async function planMain(argv = process.argv.slice(2)) {
+  const [action, ...args] = argv;
+  const rootIndex = args.indexOf('--root');
+  const root = rootIndex >= 0 ? args[rootIndex + 1] : process.cwd();
+  if (action === 'new') {
+    const id = args[0];
+    const goalIndex = args.indexOf('--goal');
+    const goal = goalIndex >= 0 ? args[goalIndex + 1] : '';
+    const path = join(root, '.graph', 'plans', id, 'plan.json');
+    if (existsSync(path)) throw new Error(`Plan already exists: ${id}`);
+    writeJson(path, { id, goal, steps: [{ n: 1, delta: { add: [], modify: [], remove: [] }, reuse: [] }] });
+    process.stdout.write(`plan ${id} created\n`);
+    return 0;
+  }
+  if (action === 'impact') {
+    const id = args[0];
+    const stepIndex = args.indexOf('--step');
+    const json = args.includes('--json');
+    const baseIndex = args.indexOf('--base');
+    return impact(root, id, stepIndex >= 0 ? Number(args[stepIndex + 1]) : null, json,
+      baseIndex >= 0 ? args[baseIndex + 1] : 'HEAD');
+  }
+  if (action === 'use') {
+    const out = join(root, '.graph', 'out', 'active-plan.json');
+    if (args[0] === '--clear') {
+      if (existsSync(out)) rmSync(out);
+      process.stdout.write('active plan cleared\n');
+      return 0;
+    }
+    const id = args[0];
+    const stepIndex = args.indexOf('--step');
+    const step = stepIndex >= 0 ? Number(args[stepIndex + 1]) : 1;
+    readPlan(root, id);
+    writeJson(out, { id, step });
+    process.stdout.write(`active plan ${id} step ${step}\n`);
+    return 0;
+  }
+  throw new Error(`Unknown plan action ${action}`);
+}
+
+export { actualAnchorList, git, prediction, syntheticDiff };
