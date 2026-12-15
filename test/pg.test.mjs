@@ -1034,6 +1034,66 @@ test('calls cs: conflicting declarations of one name are unresolved', () => {
   assert.equal(sites[0].receiverType, null);
 });
 
+test('calls cs: a chained receiver does not reuse the first segment type', () => {
+  const raw = `public class Caller
+{
+    public void Run()
+    {
+        var set = new GroundingSet();
+        set.Shown.Add(value);
+    }
+}
+public class GroundingSet
+{
+    public void Add(object value) { }
+}`;
+  const site = csharpFacts('Caller.cs', raw).callSites.find((candidate) => candidate.name === 'Add');
+  assert.equal(site.receiver, 'set.Shown');
+  assert.equal(site.receiverType, null);
+});
+
+test('calls cs: an unknown chained receiver is not mistaken for a qualified static type', () => {
+  const raw = `public class Caller
+{
+    public void Run()
+    {
+        unknown.Name.Run();
+    }
+}
+public static class Name
+{
+    public static void Run() { }
+}`;
+  const site = csharpFacts('Caller.cs', raw).callSites.find((candidate) => candidate.name === 'Run');
+  assert.equal(site.receiver, 'unknown.Name');
+  assert.equal(site.receiverType, null);
+});
+
+test('calls cs: a primary-constructor parameter resolves as a field receiver', () => {
+  const raw = `public class Caller(IStore store)
+{
+    public void Run()
+    {
+        store.Load();
+    }
+}`;
+  const site = csharpFacts('Caller.cs', raw).callSites.find((candidate) => candidate.name === 'Load');
+  assert.equal(site.receiverType, 'IStore');
+  assert.equal(site.receiverVia, 'field');
+});
+
+test('calls cs: a qualified static type path resolves from its final type', () => {
+  const graph = buildProjectGraph([
+    { filePath: 'Caller.cs', symbols: [{ name: 'Go', kind: 'Method', className: 'Caller', filePath: 'Caller.cs' }], imports: [], callSites: [
+      { enclosing: 'Caller.Go', name: 'Run', receiver: 'Outer.Inner', receiverType: 'Inner', receiverVia: 'static', line: 4 },
+    ], metadata: { types: [], registrations: [] } },
+    { filePath: 'Inner.cs', symbols: [{ name: 'Run', kind: 'Method', className: 'Inner', filePath: 'Inner.cs', isStatic: true }], imports: [], callSites: [], metadata: {
+      types: [{ name: 'Inner', fields: [] }], registrations: [],
+    } },
+  ]);
+  assert.equal(graph.edges.find((edge) => edge.kind === 'CALLS')?.to, 'Inner.cs#Inner.Run');
+});
+
 function extensionFacts({ usingNamespace = true, extendedType = 'ControllerBase', second = false } = {}) {
   return [
     { filePath: 'Controller.cs', symbols: [{ name: 'Go', kind: 'Method', className: 'OrdersController', filePath: 'Controller.cs' }], imports: [], callSites: [

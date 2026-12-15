@@ -189,7 +189,9 @@ function buildCsEdges(facts, options, edges, unresolved) {
         targets = (methodsByFileType.get(`${fact.filePath}:${source.className}`) ?? [])
           .filter((method) => method.name === site.name);
         via = 'same-class';
-      } else if (site.receiverVia === 'static' && methodsByType.has(baseName(receiver))) {
+      } else if (site.receiverVia === 'static' &&
+        receiver?.split('.').every((part) => /^[A-Z]/.test(baseName(part))) &&
+        methodsByType.has(baseName(receiver))) {
         targets = byType(baseName(receiver)).filter((method) => method.name === site.name && method.isStatic);
         if (targets.length) via = 'static';
       }

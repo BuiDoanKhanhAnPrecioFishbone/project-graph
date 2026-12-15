@@ -11,7 +11,7 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'csharp';
-export const version = '12';
+export const version = '13';
 export const extensions = ['.cs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
@@ -85,6 +85,7 @@ export function facts(rel, raw, sanitizeFn = sanitize) {
         bases: type.bases,
         isStatic: type.isStatic,
         fields: [...type.fields.entries()].map(([name, value]) => ({ name, type: value.type })),
+        primaryParams: type.primaryParams.map((param) => ({ name: param.name, type: param.type })),
         ctor: type.ctor?.params?.map((param) => ({ name: param.name, type: param.type })) ?? [],
       })),
       extensions: idx.methods
@@ -117,20 +118,40 @@ function resolveReceiver(idx, method, receiver, offset, analysis) {
   if (!receiver) return { type: null, via: 'same-class' };
   if (receiver === 'this') return { type: method.typeName, via: 'same-class' };
   if (receiver === 'base') return { type: method.type.bases[0] ?? null, via: 'same-class' };
-  const first = receiver.replace(/^this\./, '').split('.')[0];
-  if (first === 'this') return { type: method.typeName, via: 'same-class' };
-  if (first === 'base') return { type: method.type.bases[0] ?? null, via: 'same-class' };
-  const localType = declaredTypeAt(analysis, first, offset);
-  if (localType) return { type: localType, via: analysis.locals.find((local) => local.name === first && local.offset < offset)?.via ?? 'local' };
-  if (analysis.locals.some((local) => local.name === first && local.offset < offset)) return { type: null, via: 'local' };
-  const parameter = method.params.find((item) => item.name === first);
-  if (parameter) return { type: parameter.type, via: 'param' };
-  const field = method.type?.fields?.get(first);
-  if (field) return { type: field.type, via: 'field' };
-  const ctorParameter = method.type?.ctor?.params?.find((item) => item.name === first);
-  if (ctorParameter) return { type: ctorParameter.type, via: 'field' };
-  const staticType = baseName(receiver);
-  if (/^[A-Z]/.test(staticType)) return { type: staticType, via: 'static' };
+  const parts = splitChain(receiver).map(segmentName);
+  const first = parts[0];
+  const declaredReceiver = (name) => {
+    const localType = declaredTypeAt(analysis, name, offset);
+    if (localType) {
+      return {
+        type: localType,
+        via: analysis.locals.find((local) => local.name === name && local.offset < offset)?.via ?? 'local',
+      };
+    }
+    if (analysis.locals.some((local) => local.name === name && local.offset < offset)) return { type: null, via: 'local' };
+    const parameter = method.params.find((item) => item.name === name);
+    if (parameter) return { type: parameter.type, via: 'param' };
+    const field = method.type?.fields?.get(name);
+    if (field) return { type: field.type, via: 'field' };
+    const primaryParameter = method.type?.primaryParams?.find((item) => item.name === name);
+    if (primaryParameter) return { type: primaryParameter.type, via: 'field' };
+    const ctorParameter = method.type?.ctor?.params?.find((item) => item.name === name);
+    if (ctorParameter) return { type: ctorParameter.type, via: 'field' };
+    return null;
+  };
+  if (parts.length === 2 && parts[0] === 'this') return declaredReceiver(parts[1]) ?? { type: null, via: null };
+  if (parts.length === 1) {
+    if (first === 'this') return { type: method.typeName, via: 'same-class' };
+    if (first === 'base') return { type: method.type.bases[0] ?? null, via: 'same-class' };
+    const resolved = declaredReceiver(first);
+    if (resolved) return resolved;
+  } else if (declaredReceiver(first)) {
+    return { type: null, via: declaredReceiver(first).via };
+  }
+  if (parts.length > 1 && parts.every((part) => /^[A-Z]/.test(part))) {
+    return { type: parts.at(-1), via: 'static' };
+  }
+  if (parts.length === 1 && /^[A-Z]/.test(first)) return { type: first, via: 'static' };
   return { type: null, via: null };
 }
 
