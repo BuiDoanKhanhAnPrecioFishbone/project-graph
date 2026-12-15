@@ -886,7 +886,7 @@ test('calls cs: unknown receiver types are unresolved while static type calls re
     ], imports: [], callSites: [
       { enclosing: 'A.Go', name: 'Select', receiver: 'items', line: 4 },
       { enclosing: 'A.Go', name: 'Split', receiver: 'name', line: 5 },
-      { enclosing: 'A.Go', name: 'Build', receiver: 'Factory', line: 6 },
+      { enclosing: 'A.Go', name: 'Build', receiver: 'Factory', receiverVia: 'static', line: 6 },
     ], metadata: { types: [], registrations: [] } },
     { filePath: 'Factory.cs', symbols: [
       { name: 'Build', kind: 'Method', className: 'Factory', filePath: 'Factory.cs', isStatic: true },
@@ -929,7 +929,7 @@ test('calls cs: this and bare calls resolve to the enclosing class', () => {
 test('calls cs: a repo static Type.Method named like a BCL method is an edge', () => {
   const graph = buildProjectGraph([
     { filePath: 'A.cs', symbols: [{ name: 'Go', kind: 'Method', className: 'A', filePath: 'A.cs' }], imports: [], callSites: [
-      { enclosing: 'A.Go', name: 'Add', receiver: 'Utilities', line: 4 },
+      { enclosing: 'A.Go', name: 'Add', receiver: 'Utilities', receiverVia: 'static', line: 4 },
       { enclosing: 'A.Go', name: 'Max', receiver: 'Math', line: 5 },
     ], metadata: { types: [], registrations: [] } },
     { filePath: 'Utilities.cs', symbols: [{ name: 'Add', kind: 'Method', className: 'Utilities', filePath: 'Utilities.cs', isStatic: true }], imports: [], callSites: [], metadata: { types: [{ name: 'Utilities', fields: [] }], registrations: [] } },

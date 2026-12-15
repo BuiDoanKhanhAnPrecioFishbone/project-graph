@@ -11,7 +11,7 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'csharp';
-export const version = '10';
+export const version = '11';
 export const extensions = ['.cs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
@@ -129,6 +129,7 @@ function resolveReceiver(idx, method, receiver, offset, analysis) {
   if (field) return { type: field.type, via: 'field' };
   const ctorParameter = method.type?.ctor?.params?.find((item) => item.name === first);
   if (ctorParameter) return { type: ctorParameter.type, via: 'field' };
+  if ((idx.typesByName.get(baseName(first)) ?? []).length === 1) return { type: first, via: 'static' };
   return { type: null, via: null };
 }
 

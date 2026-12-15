@@ -183,12 +183,13 @@ function buildCsEdges(facts, options, edges, unresolved) {
         targets = [...new Set(impls)].flatMap((impl) => byType(impl).filter((method) => method.name === site.name));
         if (targets.length) via = 'registration';
       } else if (receiverType) {
-        targets = byType(baseName(receiverType)).filter((method) => method.name === site.name);
+        targets = byType(baseName(receiverType)).filter((method) => method.name === site.name &&
+          (via !== 'static' || method.isStatic));
       } else if (!receiver) {
         targets = (methodsByFileType.get(`${fact.filePath}:${source.className}`) ?? [])
           .filter((method) => method.name === site.name);
         via = 'same-class';
-      } else if (methodsByType.has(baseName(receiver))) {
+      } else if (site.receiverVia === 'static' && methodsByType.has(baseName(receiver))) {
         targets = byType(baseName(receiver)).filter((method) => method.name === site.name && method.isStatic);
         if (targets.length) via = 'static';
       }
