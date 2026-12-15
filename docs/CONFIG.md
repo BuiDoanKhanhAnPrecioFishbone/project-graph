@@ -18,8 +18,19 @@ reports parsed and cached file counts on its first summary line. `IMPORTS`, `CAL
 memory per run. Calls that cannot be resolved are counted per file and are not guessed.
 
 TypeScript imports resolve relative files, `index.*`, and the nearest `tsconfig.json` `paths` aliases. C# calls use
-receiver types and DI registrations; one implementation is `exact`, several are `candidate`. `HANDLES` connects a route
-to its action. `check --json` includes edges touching changed symbols, including depth-one callers and callees.
+receiver types and DI registrations; one implementation is `exact`, several are `candidate`. C# method parameters,
+explicitly typed locals, `var x = new T(...)` locals, `foreach (T x in ...)`, and `using` declarations are typed only
+within their method and before the call. A `var x = SomeCall()` local, lambda parameter without a type, or pattern
+variable remains unresolved; a name declared with conflicting types is unresolved. Fields still resolve, but locals
+and parameters shadow them. Extension methods require a known receiver type, a compatible repo base/interface, and a
+calling namespace or `using`; global usings from `GlobalUsings.cs` are included, while project-file `<Using>` items are
+not read. `HANDLES` connects a route to its action. `check --json` includes edges touching changed symbols, including
+depth-one callers and callees.
+
+Every `CALLS` edge has `via` provenance. C# values are `field`, `registration`, `param`, `local`, `extension`, `static`,
+or `same-class`; TypeScript values are `import`, `same-file`, or `object-member`. BCL static calls are skipped by their
+receiver (`Math.Max`, `string.Join`), never by method name alone. `pg sample --via KIND` restricts the seeded sample to
+one provenance kind.
 
 `pg callers <anchor> [--depth N]` prints the callers tree (depth defaults to 1 and is capped at 3). Add `--json` for
 machine-readable caller anchors, statuses, and call lines. Probe clones copy the project's index cache before warm

@@ -11,7 +11,7 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'csharp';
-export const version = '9';
+export const version = '10';
 export const extensions = ['.cs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
@@ -56,16 +56,19 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
 export function facts(rel, raw, sanitizeFn = sanitize) {
   const idx = indexCSharp([{ rel, raw }]);
   const symbolsResult = symbols(rel, raw, sanitizeFn);
+  const fileInfo = fileMetadata(raw);
   const callSites = [];
   for (const method of idx.methods) {
     const analysis = analyseMethod(idx, method);
     for (const call of analysis.calls) {
       if (call.skip || BCL_STATIC.has(call.recvText?.split('.')[0])) continue;
+      const receiver = resolveReceiver(idx, method, call.recvText, call.nameIdx, analysis);
       callSites.push({
         enclosing: `${method.typeName}.${method.name}`,
         name: call.name,
         receiver: call.recvText,
-        receiverType: receiverType(idx, method.type, call.recvText),
+        receiverType: receiver.type,
+        receiverVia: receiver.via,
         line: call.line,
       });
     }
@@ -75,23 +78,58 @@ export function facts(rel, raw, sanitizeFn = sanitize) {
     imports: [],
     callSites,
     metadata: {
+      namespace: fileInfo.namespace,
+      usings: fileInfo.usings,
       types: idx.types.map((type) => ({
         name: type.name,
+        bases: type.bases,
+        isStatic: type.isStatic,
         fields: [...type.fields.entries()].map(([name, value]) => ({ name, type: value.type })),
         ctor: type.ctor?.params?.map((param) => ({ name: param.name, type: param.type })) ?? [],
       })),
+      extensions: idx.methods
+        .filter((method) => method.isStatic && method.params[0]?.raw?.startsWith('this '))
+        .map((method) => ({
+          name: method.name,
+          className: method.typeName,
+          extendedType: method.params[0].type,
+          namespace: fileInfo.namespace,
+        })),
       registrations: idx.registrations.map(({ iface, impl }) => ({ iface, impl })),
     },
   };
 }
 
-function receiverType(idx, type, receiver) {
-  if (!receiver) return null;
+function fileMetadata(raw) {
+  const namespaces = [...raw.matchAll(/\bnamespace\s+([A-Za-z_][\w.]*)/g)].map((match) => match[1]);
+  const usings = [...raw.matchAll(/^\s*(?:global\s+)?using\s+([A-Za-z_][\w.]*)\s*;/gm)].map((match) => match[1]);
+  return { namespace: namespaces.at(-1) ?? '', usings };
+}
+
+function declaredTypeAt(analysis, name, offset) {
+  const declarations = analysis.locals.filter((local) => local.name === name && local.offset < offset);
+  if (!declarations.length) return null;
+  const types = [...new Set(declarations.map((local) => local.type ?? ''))];
+  return types.length === 1 && types[0] ? types[0] : null;
+}
+
+function resolveReceiver(idx, method, receiver, offset, analysis) {
+  if (!receiver) return { type: null, via: 'same-class' };
+  if (receiver === 'this') return { type: method.typeName, via: 'same-class' };
+  if (receiver === 'base') return { type: method.type.bases[0] ?? null, via: 'same-class' };
   const first = receiver.replace(/^this\./, '').split('.')[0];
-  const field = type?.fields?.get(first);
-  if (field) return field.type;
-  const parameter = type?.ctor?.params?.find((item) => item.name === first);
-  return parameter?.type ?? null;
+  if (first === 'this') return { type: method.typeName, via: 'same-class' };
+  if (first === 'base') return { type: method.type.bases[0] ?? null, via: 'same-class' };
+  const localType = declaredTypeAt(analysis, first, offset);
+  if (localType) return { type: localType, via: analysis.locals.find((local) => local.name === first && local.offset < offset)?.via ?? 'local' };
+  if (analysis.locals.some((local) => local.name === first && local.offset < offset)) return { type: null, via: 'local' };
+  const parameter = method.params.find((item) => item.name === first);
+  if (parameter) return { type: parameter.type, via: 'param' };
+  const field = method.type?.fields?.get(first);
+  if (field) return { type: field.type, via: 'field' };
+  const ctorParameter = method.type?.ctor?.params?.find((item) => item.name === first);
+  if (ctorParameter) return { type: ctorParameter.type, via: 'field' };
+  return { type: null, via: null };
 }
 
 // Words that look like calls (`if (`, `return (`) but are not method invocations.
@@ -643,7 +681,14 @@ export function analyseMethod(idx, m) {
       const semi = endSemi(code, eqPos + 1);
       local.rhs = squish(raw.slice(eqPos + 1, semi));
       local.rhsOffset = eqPos + 1;
+      const constructed = /^new\s+([A-Za-z_][\w.]*)/.exec(local.rhs);
+      if (local.type === 'var' && constructed) {
+        local.type = normalizeType(constructed[1]);
+        local.via = 'local';
+      }
+      if (local.type === 'var') local.type = null;
     }
+    if (local.type !== 'var' && local.type) local.via = 'local';
     A.locals.push(local);
   }
   return A;

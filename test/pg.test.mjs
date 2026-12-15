@@ -18,6 +18,7 @@ import { copyFunction, insertInFunction } from '../core/probe-kit.mjs';
 import { buildProjectGraph } from '../core/graph.mjs';
 import { callersTree } from '../core/callers.mjs';
 import { formatSampleEdge, sampleEdges } from '../core/sample.mjs';
+import { facts as csharpFacts } from '../plugins/lang-csharp/index.mjs';
 
 test('git-diff parses added and deleted line ranges', () => {
   const diff = [
@@ -899,6 +900,217 @@ test('calls cs: unknown receiver types are unresolved while static type calls re
   const calls = graph.edges.filter((edge) => edge.kind === 'CALLS');
   assert.deepEqual(calls.map((edge) => edge.to), ['Factory.cs#Factory.Build']);
   assert.equal(graph.unresolvedByFile.get('A.cs'), 2);
+});
+
+test('calls cs: an unknown receiver does not resolve to a same-class method', () => {
+  const graph = buildProjectGraph([
+    { filePath: 'A.cs', symbols: [
+      { name: 'Go', kind: 'Method', className: 'A', filePath: 'A.cs' },
+      { name: 'Load', kind: 'Method', className: 'A', filePath: 'A.cs' },
+    ], imports: [], callSites: [{ enclosing: 'A.Go', name: 'Load', receiver: 'store', line: 4 }], metadata: { types: [], registrations: [] } },
+  ]);
+  assert.equal(graph.edges.filter((edge) => edge.kind === 'CALLS').length, 0);
+  assert.equal(graph.unresolvedByFile.get('A.cs'), 1);
+});
+
+test('calls cs: this and bare calls resolve to the enclosing class', () => {
+  const graph = buildProjectGraph([
+    { filePath: 'A.cs', symbols: [
+      { name: 'Go', kind: 'Method', className: 'A', filePath: 'A.cs' },
+      { name: 'Load', kind: 'Method', className: 'A', filePath: 'A.cs' },
+    ], imports: [], callSites: [
+      { enclosing: 'A.Go', name: 'Load', receiver: 'this', line: 4 },
+      { enclosing: 'A.Go', name: 'Load', receiver: null, line: 5 },
+    ], metadata: { types: [{ name: 'A', bases: [], fields: [] }], registrations: [] } },
+  ]);
+  assert.deepEqual(graph.edges.filter((edge) => edge.kind === 'CALLS').map((edge) => edge.to), ['A.cs#A.Load', 'A.cs#A.Load']);
+});
+
+test('calls cs: a repo static Type.Method named like a BCL method is an edge', () => {
+  const graph = buildProjectGraph([
+    { filePath: 'A.cs', symbols: [{ name: 'Go', kind: 'Method', className: 'A', filePath: 'A.cs' }], imports: [], callSites: [
+      { enclosing: 'A.Go', name: 'Add', receiver: 'Utilities', line: 4 },
+      { enclosing: 'A.Go', name: 'Max', receiver: 'Math', line: 5 },
+    ], metadata: { types: [], registrations: [] } },
+    { filePath: 'Utilities.cs', symbols: [{ name: 'Add', kind: 'Method', className: 'Utilities', filePath: 'Utilities.cs', isStatic: true }], imports: [], callSites: [], metadata: { types: [{ name: 'Utilities', fields: [] }], registrations: [] } },
+    { filePath: 'Math.cs', symbols: [{ name: 'Max', kind: 'Method', className: 'Math', filePath: 'Math.cs', isStatic: true }], imports: [], callSites: [], metadata: { types: [{ name: 'Math', fields: [] }], registrations: [] } },
+  ]);
+  assert.deepEqual(graph.edges.filter((edge) => edge.kind === 'CALLS').map((edge) => edge.to), ['Utilities.cs#Utilities.Add']);
+});
+
+test('calls cs: a BCL static call is not an edge', () => {
+  const graph = buildProjectGraph([
+    { filePath: 'A.cs', symbols: [{ name: 'Go', kind: 'Method', className: 'A', filePath: 'A.cs' }], imports: [], callSites: [
+      { enclosing: 'A.Go', name: 'Max', receiver: 'Math', line: 4 },
+      { enclosing: 'A.Go', name: 'Join', receiver: 'string', line: 5 },
+    ], metadata: { types: [], registrations: [] } },
+    { filePath: 'Math.cs', symbols: [{ name: 'Max', kind: 'Method', className: 'Math', filePath: 'Math.cs', isStatic: true }], imports: [], callSites: [], metadata: { types: [{ name: 'Math', fields: [] }], registrations: [] } },
+  ]);
+  assert.equal(graph.edges.filter((edge) => edge.kind === 'CALLS').length, 0);
+});
+
+test('calls cs: typed parameters, explicit locals and var new locals resolve', () => {
+  const raw = `namespace Demo;
+public class Caller
+{
+    public void Run(Service parameter)
+    {
+        Service explicitLocal = new Service();
+        var inferredLocal = new Service();
+        var unknownLocal = Build();
+        parameter.Go();
+        explicitLocal.Go();
+        inferredLocal.Go();
+        unknownLocal.Go();
+    }
+}
+public class Service
+{
+    public void Go() { }
+}`;
+  const sites = csharpFacts('Caller.cs', raw).callSites.filter((site) => site.name === 'Go');
+  assert.deepEqual(sites.map((site) => site.receiverType), ['Service', 'Service', 'Service', null]);
+});
+
+test('calls cs: foreach and using declarations record receiver types', () => {
+  const raw = `public class Caller
+{
+    public void Run()
+    {
+        foreach (Service item in items) item.Go();
+        using (var scoped = new Service()) scoped.Go();
+        using var another = new Service();
+        another.Go();
+    }
+}
+public class Service
+{
+    public void Go() { }
+}`;
+  const sites = csharpFacts('Caller.cs', raw).callSites.filter((site) => site.name === 'Go');
+  assert.deepEqual(sites.map((site) => site.receiverType), ['Service', 'Service', 'Service']);
+});
+
+test('calls cs: var from a call stays unresolved and declarations after the call do not count', () => {
+  const raw = `public class Caller
+{
+    public void Run()
+    {
+        var fromCall = Build();
+        fromCall.Go();
+        later.Go();
+        Service later = new Service();
+    }
+}`;
+  const sites = csharpFacts('Caller.cs', raw).callSites.filter((site) => site.name === 'Go');
+  assert.deepEqual(sites.map((site) => site.receiverType), [null, null]);
+});
+
+test('calls cs: a local shadows a field with the same name', () => {
+  const raw = `public class Caller
+{
+    private FieldService service;
+    public void Run()
+    {
+        Service service = new Service();
+        service.Go();
+    }
+}`;
+  const sites = csharpFacts('Caller.cs', raw).callSites.filter((site) => site.name === 'Go');
+  assert.equal(sites[0].receiverType, 'Service');
+});
+
+test('calls cs: conflicting declarations of one name are unresolved', () => {
+  const raw = `public class Caller
+{
+    public void Run()
+    {
+        Service value = new Service();
+        OtherService value = new OtherService();
+        value.Go();
+    }
+}`;
+  const sites = csharpFacts('Caller.cs', raw).callSites.filter((site) => site.name === 'Go');
+  assert.equal(sites[0].receiverType, null);
+});
+
+function extensionFacts({ usingNamespace = true, extendedType = 'ControllerBase', second = false } = {}) {
+  return [
+    { filePath: 'Controller.cs', symbols: [{ name: 'Go', kind: 'Method', className: 'OrdersController', filePath: 'Controller.cs' }], imports: [], callSites: [
+      { enclosing: 'OrdersController.Go', name: 'RequireAdmin', receiver: null, line: 4 },
+    ], metadata: {
+      namespace: 'Demo.Controllers',
+      usings: usingNamespace ? ['Demo.Infrastructure'] : [],
+      types: [{ name: 'OrdersController', bases: ['ControllerBase'], fields: [] }],
+      extensions: [],
+      registrations: [],
+    } },
+    { filePath: 'ControllerBase.cs', symbols: [], imports: [], callSites: [], metadata: {
+      namespace: 'Demo.Framework', usings: [], types: [{ name: 'ControllerBase', bases: [], fields: [] }], extensions: [], registrations: [],
+    } },
+    { filePath: 'Extensions.cs', symbols: [
+      { name: 'RequireAdmin', kind: 'Method', className: 'ControllerExtensions', filePath: 'Extensions.cs', isStatic: true },
+      ...(second ? [{ name: 'RequireAdmin', kind: 'Method', className: 'OtherExtensions', filePath: 'Extensions.cs', isStatic: true }] : []),
+    ], imports: [], callSites: [], metadata: {
+      namespace: 'Demo.Infrastructure', usings: [], types: [{ name: 'ControllerExtensions', bases: [], fields: [] }],
+      extensions: [
+        { name: 'RequireAdmin', className: 'ControllerExtensions', extendedType, namespace: 'Demo.Infrastructure' },
+        ...(second ? [{ name: 'RequireAdmin', className: 'OtherExtensions', extendedType, namespace: 'Demo.Infrastructure' }] : []),
+      ],
+      registrations: [],
+    } },
+  ];
+}
+
+test('calls cs: an imported ControllerBase extension resolves from a controller bare call', () => {
+  const graph = buildProjectGraph(extensionFacts());
+  assert.deepEqual(graph.edges.filter((edge) => edge.kind === 'CALLS').map((edge) => edge.to), ['Extensions.cs#ControllerExtensions.RequireAdmin']);
+});
+
+test('calls cs: an extension without its using is not an edge', () => {
+  const graph = buildProjectGraph(extensionFacts({ usingNamespace: false }));
+  assert.equal(graph.edges.filter((edge) => edge.kind === 'CALLS').length, 0);
+});
+
+test('calls cs: an extension on an unrelated type is not an edge', () => {
+  const graph = buildProjectGraph(extensionFacts({ extendedType: 'OtherBase' }));
+  assert.equal(graph.edges.filter((edge) => edge.kind === 'CALLS').length, 0);
+});
+
+test('calls cs: two matching extensions give candidate edges', () => {
+  const graph = buildProjectGraph(extensionFacts({ second: true }));
+  assert.deepEqual(graph.edges.filter((edge) => edge.kind === 'CALLS').map((edge) => edge.status), ['candidate', 'candidate']);
+});
+
+test('edges: every CALLS edge has via provenance', () => {
+  const graph = buildProjectGraph([
+    { filePath: 'a.ts', symbols: [{ name: 'run', kind: 'Function', filePath: 'a.ts' }], imports: [{ imported: 'helper', local: 'helper', from: './b' }], callSites: [
+      { enclosing: 'run', name: 'helper', receiver: null, line: 2 },
+    ] },
+    { filePath: 'b.ts', symbols: [{ name: 'helper', kind: 'Function', filePath: 'b.ts' }], imports: [], callSites: [] },
+  ]);
+  assert.equal(graph.edges.filter((edge) => edge.kind === 'CALLS').every((edge) => typeof edge.via === 'string'), true);
+});
+
+test('sample: --via picks only the requested kind', () => {
+  const edges = [
+    { kind: 'CALLS', via: 'local', from: 'a.cs#A.Run', to: 'b.cs#B.Run', status: 'exact', line: 1 },
+    { kind: 'CALLS', via: 'param', from: 'a.cs#A.Run', to: 'c.cs#C.Run', status: 'exact', line: 2 },
+  ];
+  assert.deepEqual(sampleEdges(edges, { seed: 1, n: 1, via: 'param' }), [edges[1]]);
+});
+
+test('summary: duplicate indexing reports the full tree parsed on a cold run', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graph-summary-duplicate-'));
+  try {
+    await mkdir(join(root, '.graph'), { recursive: true });
+    await writeFile(join(root, '.graph', 'graph.json'), JSON.stringify({ engine: 'local', codeExtensions: ['.ts'], exclude: [], testGlobs: [], pageGlobs: [], dup: { minLines: 1 } }));
+    await writeFile(join(root, 'a.ts'), 'export function a() { return 1; }\n');
+    await writeFile(join(root, 'b.ts'), 'export function b() { return 2; }\n');
+    const config = JSON.parse(await (await import('node:fs/promises')).readFile(join(root, '.graph', 'graph.json'), 'utf8'));
+    const result = await runCheck({ root, base: 'HEAD', config, diff: { files: new Map(), changedFiles: [], removedFiles: [] } });
+    assert.match(result.summary, /index 2 files \(2 parsed, 0 cached\)/);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test('handles: a route has a HANDLES edge to its action', () => {

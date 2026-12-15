@@ -77,10 +77,12 @@ export async function runCheck(options = {}) {
       ? (options.step == null ? (plan.steps ?? []) : (plan.steps ?? []).filter((item) => Number(item.n) === Number(options.step)))
       : [];
     const reuse = [...new Set(selectedSteps.flatMap((item) => item.reuse ?? []))];
-    const duplicateItems = changed.some((symbol) => (symbol.kind === 'Function' || symbol.kind === 'Method') && symbol.change === 'added') &&
-      typeof adapter.allSymbols === 'function'
-      ? findDuplicates(changed, await adapter.allSymbols({ duplicate: true }), config, twins, { reuse })
-      : [];
+    let duplicateItems = [];
+    if (changed.some((symbol) => (symbol.kind === 'Function' || symbol.kind === 'Method') && symbol.change === 'added') &&
+      typeof adapter.allSymbols === 'function') {
+      duplicateItems = findDuplicates(changed, await adapter.allSymbols({ duplicate: true }), config, twins, { reuse });
+      if (engine === 'local' && adapter.indexStats) indexSummary = adapter.indexStats;
+    }
     const graph = options.graph ?? (changed.some((node) => node.change === 'modified') && typeof adapter.projectGraph === 'function'
       ? await adapter.projectGraph({ focusAnchors: [...new Set([...surface, ...internal].map((node) => node.anchor))] })
       : { edges: [] });

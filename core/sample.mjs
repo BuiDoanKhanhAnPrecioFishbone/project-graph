@@ -32,10 +32,11 @@ function languageOf(edge) {
 // A seeded random sample of CALLS edges for checking by hand: recall against an oracle says nothing about edges that
 // should not exist, so precision is judged on edges drawn from the whole graph. Edges whose caller is a test file
 // (graph.json testGlobs) are left out; half the sample is C#, half TS/JS.
-export function sampleEdges(edges, { seed = 1, n = 20, exclude = [] } = {}) {
+export function sampleEdges(edges, { seed = 1, n = 20, exclude = [], via = null } = {}) {
   if (!Number.isInteger(n) || n < 1) throw new Error('--n must be a positive integer');
   if (!Number.isFinite(Number(seed))) throw new Error('--seed must be a number');
   const calls = (edges ?? []).filter((edge) => edge.kind === 'CALLS' &&
+    (!via || edge.via === via) &&
     !matchesGlob(String(edge.from ?? '').split('#', 1)[0], exclude));
   const groups = new Map([
     ['C#', calls.filter((edge) => languageOf(edge) === 'C#')],
@@ -63,7 +64,7 @@ export function sourceLine(root, edge) {
 export function formatSampleEdge(root, edge, index) {
   const language = languageOf(edge) ?? '?';
   const line = sourceLine(root, edge).trim();
-  return `${String(index).padStart(2, '0')} ${language} ${edge.status ?? '?'} ${edge.from} line ${edge.line}: ${line}\n    -> ${edge.to}`;
+  return `${String(index).padStart(2, '0')} ${language} ${edge.status ?? '?'} ${edge.from} line ${edge.line}: ${line}\n    -> ${edge.to}${edge.via ? ` (via ${edge.via})` : ''}`;
 }
 
 function parseArgs(argv) {
@@ -71,6 +72,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--seed') args.seed = Number(argv[++i]);
     else if (argv[i] === '--n') args.n = Number(argv[++i]);
+    else if (argv[i] === '--via') args.via = argv[++i];
     else if (argv[i] === '--root') args.root = argv[++i];
     else throw new Error(`unknown argument ${argv[i]}`);
   }

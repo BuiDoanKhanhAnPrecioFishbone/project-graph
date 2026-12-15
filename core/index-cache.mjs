@@ -45,7 +45,7 @@ function expandFacts(facts, tokenTable = [], mode = 'all') {
     imports: (facts.imports ?? []).map((item) => Array.isArray(item)
       ? { imported: item[0], local: item[1], from: item[2], line: item[3] } : item),
     callSites: (facts.callSites ?? []).map((item) => Array.isArray(item)
-      ? { enclosing: item[0], name: item[1], receiver: item[2], receiverType: item[3], line: item[4] } : item),
+      ? { enclosing: item[0], name: item[1], receiver: item[2], receiverType: item[3], line: item[4], receiverVia: item[5] } : item),
   };
 }
 
@@ -53,7 +53,7 @@ function compactFacts(facts, tokenId) {
   return {
     symbols: gzipSync(JSON.stringify(facts.symbols ?? [])).toString('base64'),
     imports: gzipSync(JSON.stringify((facts.imports ?? []).map((item) => [item.imported, item.local, item.from, item.line]))).toString('base64'),
-    callSites: gzipSync(JSON.stringify((facts.callSites ?? []).map((item) => [item.enclosing, item.name, item.receiver ?? null, item.receiverType ?? null, item.line]))).toString('base64'),
+    callSites: gzipSync(JSON.stringify((facts.callSites ?? []).map((item) => [item.enclosing, item.name, item.receiver ?? null, item.receiverType ?? null, item.line, item.receiverVia ?? null]))).toString('base64'),
     metadata: facts.metadata,
   };
 }

@@ -105,7 +105,8 @@ function buildTsEdges(facts, options, edges, unresolved) {
       } else {
         candidates = symbolFor(fact, site.name);
       }
-      if (candidates.length === 1) addEdge(edges, { kind: 'CALLS', from, to: anchorOf(candidates[0]), status: 'exact', line: site.line });
+      const via = site.receiver ? 'object-member' : (imported ? 'import' : 'same-file');
+      if (candidates.length === 1) addEdge(edges, { kind: 'CALLS', from, to: anchorOf(candidates[0]), status: 'exact', line: site.line, via });
       else if (candidates.length > 1) unresolved.set(fact.filePath, (unresolved.get(fact.filePath) ?? 0) + 1);
       else unresolved.set(fact.filePath, (unresolved.get(fact.filePath) ?? 0) + 1);
     }
@@ -127,37 +128,88 @@ function buildCsEdges(facts, options, edges, unresolved) {
   }
   const registrations = options.registrations ?? facts.flatMap((fact) => fact.metadata?.registrations ?? []);
   const typeInfo = new Map(facts.flatMap((fact) => (fact.metadata?.types ?? []).map((type) => [`${fact.filePath}:${type.name}`, { ...type, fact }])));
+  const typesByName = new Map();
+  for (const type of typeInfo.values()) {
+    if (!typesByName.has(type.name)) typesByName.set(type.name, []);
+    typesByName.get(type.name).push(type);
+  }
+  const extensionMethods = facts.flatMap((fact) => (fact.metadata?.extensions ?? []).map((extension) => ({ ...extension, fact })));
   const byType = (name) => methodsByType.get(name) ?? [];
+  const assignableTypes = (name) => {
+    const result = [];
+    const seen = new Set();
+    const visit = (current) => {
+      if (!current || seen.has(current)) return;
+      seen.add(current);
+      result.push(current);
+      for (const type of typesByName.get(current) ?? []) for (const base of type.bases ?? []) visit(baseName(base));
+    };
+    visit(baseName(name));
+    return result;
+  };
+  const extensionNamespaceAllowed = (extension, fact, globalUsings) => {
+    const callerNamespace = fact.metadata?.namespace ?? '';
+    const extensionNamespace = extension.namespace ?? '';
+    const enclosing = callerNamespace && (extensionNamespace === callerNamespace ||
+      callerNamespace.startsWith(`${extensionNamespace}.`));
+    const imported = (fact.metadata?.usings ?? []).includes(extensionNamespace) || globalUsings.has(extensionNamespace);
+    return enclosing || imported;
+  };
   const testGlobs = options.testGlobs ?? [];
+  const globalUsings = new Set(facts
+    .filter((fact) => fact.filePath.split('/').at(-1) === 'GlobalUsings.cs')
+    .flatMap((fact) => fact.metadata?.usings ?? []));
   for (const fact of facts) {
     for (const site of fact.callSites ?? []) {
       if (options.focusNames?.size && !options.focusNames.has(site.name)) continue;
-      if (BCL_STATIC.has(site.receiver?.split('.')[0]) || BCL_STATIC.has(baseName(site.receiverType)) ||
-        BCL_STATIC.has(site.name)) continue;
+      if (BCL_STATIC.has(site.receiver?.split('.')[0]) || BCL_STATIC.has(baseName(site.receiverType))) continue;
       const source = sourceSymbol(fact, site.enclosing);
       if (!source) { unresolved.set(fact.filePath, (unresolved.get(fact.filePath) ?? 0) + 1); continue; }
       const sourceType = typeInfo.get(`${fact.filePath}:${source.className}`);
+      const receiver = site.receiver ?? null;
       let receiverType = site.receiverType;
-      if (!receiverType && sourceType && site.receiver) {
-        const first = site.receiver.replace(/^this\./, '').split('.')[0];
-        receiverType = sourceType.fields?.find((field) => field.name === first)?.type;
+      let via = site.receiverVia ?? null;
+      if (!receiverType && receiver === 'this') {
+        receiverType = source?.className ?? null;
+        via = 'same-class';
+      } else if (!receiverType && receiver === 'base') {
+        receiverType = sourceType?.bases?.[0] ?? null;
+        via = 'same-class';
       }
-      let targets = receiverType ? byType(baseName(receiverType)).filter((method) => method.name === site.name) : [];
+      let targets = [];
       const iface = receiverType && baseName(receiverType);
       const impls = (registrations ?? []).filter((item) => baseName(item.iface) === iface && item.impl).map((item) => baseName(item.impl));
-      if (impls.length) targets = [...new Set(impls)].flatMap((impl) => byType(impl).filter((method) => method.name === site.name));
-      if (!receiverType) targets = (methodsByFileType.get(`${fact.filePath}:${source.className}`) ?? [])
-        .filter((method) => method.name === site.name);
-      if (targets.length === 0 && site.receiver) {
-        targets = (methodsByType.get(baseName(site.receiver)) ?? [])
-          .filter((method) => method.name === site.name && method.isStatic);
+      if (impls.length) {
+        targets = [...new Set(impls)].flatMap((impl) => byType(impl).filter((method) => method.name === site.name));
+        if (targets.length) via = 'registration';
+      } else if (receiverType) {
+        targets = byType(baseName(receiverType)).filter((method) => method.name === site.name);
+      } else if (!receiver) {
+        targets = (methodsByFileType.get(`${fact.filePath}:${source.className}`) ?? [])
+          .filter((method) => method.name === site.name);
+        via = 'same-class';
+      } else if (methodsByType.has(baseName(receiver))) {
+        targets = byType(baseName(receiver)).filter((method) => method.name === site.name && method.isStatic);
+        if (targets.length) via = 'static';
+      }
+      if (!targets.length && !receiver) receiverType = source?.className ?? null;
+      if (!targets.length && receiverType) {
+        const receiverTypes = new Set(assignableTypes(receiverType));
+        const matchingExtensions = extensionMethods.filter((extension) =>
+          extension.name === site.name &&
+          receiverTypes.has(baseName(extension.extendedType)) &&
+          extensionNamespaceAllowed(extension, fact, globalUsings),
+        );
+        targets = matchingExtensions.flatMap((extension) =>
+          byType(extension.className).filter((method) => method.name === site.name && method.isStatic));
+        if (targets.length) via = 'extension';
       }
       // Production code cannot call into the test project, so test fakes registered for an interface are not targets.
       if (testGlobs.length && !matchesGlob(fact.filePath, testGlobs)) {
         targets = targets.filter((method) => !matchesGlob(method.filePath ?? '', testGlobs));
       }
-      if (targets.length === 1) addEdge(edges, { kind: 'CALLS', from: anchorOf(source), to: anchorOf(targets[0]), status: 'exact', line: site.line });
-      else if (targets.length > 1) for (const target of targets) addEdge(edges, { kind: 'CALLS', from: anchorOf(source), to: anchorOf(target), status: 'candidate', line: site.line });
+      if (targets.length === 1) addEdge(edges, { kind: 'CALLS', from: anchorOf(source), to: anchorOf(targets[0]), status: 'exact', line: site.line, via: via ?? 'field' });
+      else if (targets.length > 1) for (const target of targets) addEdge(edges, { kind: 'CALLS', from: anchorOf(source), to: anchorOf(target), status: 'candidate', line: site.line, via: via ?? 'field' });
       else unresolved.set(fact.filePath, (unresolved.get(fact.filePath) ?? 0) + 1);
     }
   }
