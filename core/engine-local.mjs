@@ -104,7 +104,7 @@ export function createLocalEngine({ root = process.cwd(), config = {}, plugins =
       let symbols;
       try {
         if (!facts.has(filePath)) {
-          await index([filePath]);
+          await index([filePath], 'symbols');
         }
         symbols = get(filePath);
       } catch { return { resolved: false }; }

@@ -355,6 +355,17 @@ test('local: resolveAnchor resolves path#Type.Member and a route with {param} wi
   await rm(root, { recursive: true, force: true });
 });
 
+test('local: resolving a twin anchor does not prevent the full caller graph from indexing', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graph-local-anchor-graph-'));
+  await writeFile(join(root, 'a.ts'), 'export function target() {}\n');
+  await writeFile(join(root, 'b.ts'), "import { target } from './a';\nexport function caller() {\n  target();\n}\n");
+  const engine = createLocalEngine({ root });
+  assert.equal((await engine.resolveAnchor('a.ts#target')).resolved, true);
+  const graph = await engine.projectGraph({ focusAnchors: ['a.ts#target'] });
+  assert.deepEqual(graph.edges.filter((edge) => edge.kind === 'CALLS').map((edge) => edge.from), ['b.ts#caller']);
+  await rm(root, { recursive: true, force: true });
+});
+
 test('engine-local: a file is sanitized once however many symbols it has', async () => {
   const root = await mkdtemp(join(tmpdir(), 'graph-local-sanitize-'));
   await writeFile(join(root, 'x.ts'), [
