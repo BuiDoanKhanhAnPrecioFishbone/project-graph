@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, extname, join, normalize, relative, resolve } from 'node:path';
 import { BCL_STATIC } from '../plugins/lang-csharp/index.mjs';
+import { matchesGlob } from './config.mjs';
 
 const TS_EXTENSIONS = ['.ts', '.tsx', '.js', '.mjs'];
 const CS_NOISE = new Set(['Select', 'Where', 'Any', 'First', 'FirstOrDefault', 'ToList', 'Count', 'Add', 'Remove', 'ToString']);
@@ -127,6 +128,7 @@ function buildCsEdges(facts, options, edges, unresolved) {
   const registrations = options.registrations ?? facts.flatMap((fact) => fact.metadata?.registrations ?? []);
   const typeInfo = new Map(facts.flatMap((fact) => (fact.metadata?.types ?? []).map((type) => [`${fact.filePath}:${type.name}`, { ...type, fact }])));
   const byType = (name) => methodsByType.get(name) ?? [];
+  const testGlobs = options.testGlobs ?? [];
   for (const fact of facts) {
     for (const site of fact.callSites ?? []) {
       if (options.focusNames?.size && !options.focusNames.has(site.name)) continue;
@@ -149,6 +151,10 @@ function buildCsEdges(facts, options, edges, unresolved) {
       if (targets.length === 0 && site.receiver) {
         targets = (methodsByType.get(baseName(site.receiver)) ?? [])
           .filter((method) => method.name === site.name && method.isStatic);
+      }
+      // Production code cannot call into the test project, so test fakes registered for an interface are not targets.
+      if (testGlobs.length && !matchesGlob(fact.filePath, testGlobs)) {
+        targets = targets.filter((method) => !matchesGlob(method.filePath ?? '', testGlobs));
       }
       if (targets.length === 1) addEdge(edges, { kind: 'CALLS', from: anchorOf(source), to: anchorOf(targets[0]), status: 'exact', line: site.line });
       else if (targets.length > 1) for (const target of targets) addEdge(edges, { kind: 'CALLS', from: anchorOf(source), to: anchorOf(target), status: 'candidate', line: site.line });

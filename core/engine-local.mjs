@@ -116,7 +116,7 @@ export function createLocalEngine({ root = process.cwd(), config = {}, plugins =
     async projectGraph(options = {}) {
       if (!facts.size || indexMode !== 'all') await index(allFiles());
       const { buildProjectGraph } = await import('./graph.mjs');
-      return buildProjectGraph([...facts.entries()].map(([filePath, value]) => ({ ...value, filePath })), { root, files: new Set(facts.keys()), ...options });
+      return buildProjectGraph([...facts.entries()].map(([filePath, value]) => ({ ...value, filePath })), { root, files: new Set(facts.keys()), testGlobs: config.testGlobs ?? [], ...options });
     },
   };
 }

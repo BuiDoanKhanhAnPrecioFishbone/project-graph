@@ -13,7 +13,7 @@ export function contentHash(raw) {
 }
 
 function emptyCache(plugins) {
-  return { schema: CACHE_SCHEMA, plugins: Object.fromEntries(plugins.map((plugin) => [plugin.id, plugin.version ?? '1'])), tokens: [], duplicateSymbols: null, files: {} };
+  return { schema: CACHE_SCHEMA, plugins: Object.fromEntries(plugins.map((plugin) => [plugin.id, plugin.version ?? '1'])), tokens: [], files: {} };
 }
 
 function unpack(value) {
@@ -113,10 +113,6 @@ export function indexFiles({ root, files, plugins, read, sanitizeFn, mode = 'all
     next.files[rel] = entry;
     facts.set(rel, parsedFacts);
     parsed++;
-  }
-  if (fullIndex && mode === 'all') {
-    const all = [...facts.values()].flatMap((fact) => fact.symbols ?? []);
-    next.duplicateSymbols = gzipSync(JSON.stringify(all)).toString('base64');
   }
   writeIndexCache(root, next);
   return { facts, stats: { files: files.length, parsed, cached } };

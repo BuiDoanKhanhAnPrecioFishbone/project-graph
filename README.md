@@ -52,6 +52,7 @@ pg check [--base REF] [--plan ID] [--step N] [--json]   after each step: the gra
 pg dups [--top N]                                        audit the whole project for near-duplicate functions
 pg probe [--verbose] [--only P1,P3]                      run the project's probes on a throwaway clone
 pg callers <anchor> [--depth N] [--json]                 show callers up to depth 3
+pg sample [--seed N] [--n K]                             random call edges with their source line, to check by hand
 ```
 
 Exit codes: 0 clean, 1 warnings, 3 a broken twin anchor or flow invariant, 2 a tool error. A project keeps its data in

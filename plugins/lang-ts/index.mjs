@@ -8,7 +8,7 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'ts';
-export const version = '7';
+export const version = '8';
 export const extensions = ['.ts', '.tsx', '.js', '.mjs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
@@ -80,7 +80,8 @@ function callSites(rel, raw, idx) {
   const lineOf = (offset) => (raw.slice(0, offset).match(/\n/g) ?? []).length + 1;
   const scan = (enclosing, start, end) => {
     const body = raw.slice(start, end);
-    for (const match of body.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)) {
+    // `function name(` declares a nested function; it is not a call.
+    for (const match of body.matchAll(/(?<![\w$.])(?<!\bfunction\s*\*?\s*)([A-Za-z_$][\w$]*)\s*\(/g)) {
       sites.push({ enclosing, name: match[1], receiver: null, line: lineOf(start + match.index) });
     }
     for (const match of body.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\.\s*([A-Za-z_$][\w$]*)\s*\(/g)) {

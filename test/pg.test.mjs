@@ -17,7 +17,7 @@ import { renderSummary } from '../core/report.mjs';
 import { copyFunction, insertInFunction } from '../core/probe-kit.mjs';
 import { buildProjectGraph } from '../core/graph.mjs';
 import { callersTree } from '../core/callers.mjs';
-import { formatSampleEdge, sampleEdges } from '../.graph/sample-edges.mjs';
+import { formatSampleEdge, sampleEdges } from '../core/sample.mjs';
 
 test('git-diff parses added and deleted line ranges', () => {
   const diff = [
@@ -890,6 +890,11 @@ test('calls cs: unknown receiver types are unresolved while static type calls re
     { filePath: 'Factory.cs', symbols: [
       { name: 'Build', kind: 'Method', className: 'Factory', filePath: 'Factory.cs', isStatic: true },
     ], imports: [], callSites: [], metadata: { types: [], registrations: [] } },
+    // The only repo methods named Select and Split: a guess by unique name would link to them.
+    { filePath: 'Picker.cs', symbols: [
+      { name: 'Select', kind: 'Method', className: 'Picker', filePath: 'Picker.cs' },
+      { name: 'Split', kind: 'Method', className: 'Splitter', filePath: 'Picker.cs' },
+    ], imports: [], callSites: [], metadata: { types: [], registrations: [] } },
   ]);
   const calls = graph.edges.filter((edge) => edge.kind === 'CALLS');
   assert.deepEqual(calls.map((edge) => edge.to), ['Factory.cs#Factory.Build']);
@@ -982,9 +987,11 @@ test('sample edges: seeded production sample keeps the requested language split'
     ...Array.from({ length: 4 }, (_, i) => ({ kind: 'CALLS', from: `web/a${i}.ts#run`, to: 'web/b.ts#run', status: 'candidate', line: i + 1 })),
     { kind: 'IMPORTS', from: 'api/A.cs', to: 'api/B.cs', status: 'exact', line: 1 },
   ];
-  const first = sampleEdges(edges, { seed: 1, n: 4 });
-  const second = sampleEdges(edges, { seed: 1, n: 4 });
+  edges.push(...Array.from({ length: 6 }, (_, i) => ({ kind: 'CALLS', from: `tests/t${i}.ts#t`, to: 'web/b.ts#run', status: 'exact', line: 1 })));
+  const first = sampleEdges(edges, { seed: 1, n: 4, exclude: ['tests/**'] });
+  const second = sampleEdges(edges, { seed: 1, n: 4, exclude: ['tests/**'] });
   assert.deepEqual(first, second);
+  assert.equal(first.filter((edge) => edge.from.startsWith('tests/')).length, 0);
   assert.equal(first.filter((edge) => edge.from.startsWith('api/')).length, 2);
   assert.equal(first.filter((edge) => edge.from.startsWith('web/')).length, 2);
 });
@@ -1003,4 +1010,20 @@ test('sample edges: formatted output includes status, target and source line', a
   await rm(root, { recursive: true, force: true });
   assert.match(actual, /^01 C# exact api\/A\.cs#A\.Run line 2: target\(\);/);
   assert.match(actual, /-> api\/B\.cs#B\.Run$/);
+});
+
+test('calls cs: production code gets no edge into a test fake registered for the same interface', () => {
+  const graph = buildProjectGraph([
+    { filePath: 'src/A.cs', symbols: [{ name: 'Go', kind: 'Method', className: 'A', filePath: 'src/A.cs' }], imports: [], callSites: [{ enclosing: 'A.Go', name: 'Run', receiver: '_service', receiverType: 'IService', line: 4 }], metadata: { types: [], registrations: [] } },
+    { filePath: 'src/B.cs', symbols: [{ name: 'Run', kind: 'Method', className: 'B', filePath: 'src/B.cs' }], imports: [], callSites: [], metadata: { types: [], registrations: [] } },
+    { filePath: 'tests/FakeB.cs', symbols: [{ name: 'Run', kind: 'Method', className: 'FakeB', filePath: 'tests/FakeB.cs' }], imports: [], callSites: [], metadata: { types: [], registrations: [] } },
+  ], { registrations: [{ iface: 'IService', impl: 'B' }, { iface: 'IService', impl: 'FakeB' }], testGlobs: ['tests/**'] });
+  assert.deepEqual(graph.edges.filter((e) => e.kind === 'CALLS').map((e) => [e.to, e.status]), [['src/B.cs#B.Run', 'exact']]);
+});
+
+test('calls ts: a nested function declaration is not a call', async () => {
+  const { facts } = await import('../plugins/lang-ts/index.mjs');
+  const raw = 'export function Outer() {\n  async function inner(x: number) {\n    return x;\n  }\n  return 1;\n}\n';
+  const sites = facts('src/a.ts', raw).callSites;
+  assert.equal(sites.filter((site) => site.name === 'inner').length, 0);
 });

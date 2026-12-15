@@ -39,3 +39,9 @@ Plans under `.graph/plans/<id>/plan.json` contain `id`, `goal`, and `steps`. Eac
 
 The default export is an array of probes. Each probe has `name`, an async `edit(root, kit)` function, optional
 `args`, `expect` and `notExpect` regular-expression strings, expected `exit`, and optional `maxSeconds`.
+
+## Checking the edges by hand
+
+`pg sample --seed N --n K` draws K random `CALLS` edges whose caller is not a test file (`testGlobs`), half C#, half
+TS/JS, and prints each with the line of the call. Recall against an existing graph says nothing about edges that should
+not exist; judge precision on such a sample, and re-run it with another seed after any change to call resolution.
