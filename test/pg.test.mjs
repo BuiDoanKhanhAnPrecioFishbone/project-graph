@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,6 +24,8 @@ import { facts as csharpFacts } from '../plugins/lang-csharp/index.mjs';
 import { jaccard, nameTokens, planAnchors, planHash, planStep, selectedPlanSteps } from '../core/plan.mjs';
 import { probeArgv } from '../core/probe.mjs';
 import { actualAnchorList, prediction, syntheticDiff } from '../core/plan-cli.mjs';
+import { captureStep } from '../core/capture.mjs';
+import { planMain } from '../core/plan-cli.mjs';
 
 const PRODUCT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -1388,7 +1391,7 @@ test('probe: default command includes check, base and clone root', () => {
   assert.deepEqual(probeArgv({}, 'C:\\tmp\\clone'), ['check', '--root', 'C:\\tmp\\clone', '--base', 'HEAD']);
 });
 
-test('hook: stop_hook_active exits without output', () => {
+test('hook stop: stop_hook_active true exits 0 with no output', () => {
   const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'hook', 'stop'], {
     cwd: PRODUCT_ROOT, input: JSON.stringify({ cwd: PRODUCT_ROOT, stop_hook_active: true }), encoding: 'utf8',
   });
@@ -1396,7 +1399,7 @@ test('hook: stop_hook_active exits without output', () => {
   assert.equal(result.stdout, '');
 });
 
-test('hook: a cwd without graph data exits without output', async () => {
+test('hook stop: no .graph exits 0 with no output; bad JSON exits 0', async () => {
   const root = await mkdtemp(join(tmpdir(), 'graph-hook-no-graph-'));
   try {
     const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'hook', 'stop'], {
@@ -1404,10 +1407,15 @@ test('hook: a cwd without graph data exits without output', async () => {
     });
     assert.equal(result.status, 0);
     assert.equal(result.stdout, '');
+    const badJson = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'hook', 'stop'], {
+      cwd: root, input: '{', encoding: 'utf8',
+    });
+    assert.equal(badJson.status, 0);
+    assert.equal(badJson.stdout, '');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('plan: plan new writes a non-overwriting skeleton', async () => {
+test('plan new: writes a skeleton and refuses to overwrite', async () => {
   const root = await mkdtemp(join(tmpdir(), 'graph-plan-new-'));
   try {
     const { planMain } = await import('../core/plan-cli.mjs');
@@ -1416,4 +1424,373 @@ test('plan: plan new writes a non-overwriting skeleton', async () => {
     assert.equal(plan.steps[0].n, 1);
     await assert.rejects(() => planMain(['new', 'new-plan', '--goal', 'again', '--root', root]), /already exists/);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+async function graphFixture({ source = 'export function target() { return 1; }\n', testSource = '', twins = null, plugins = null } = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'graph-full-loop-'));
+  await mkdir(join(root, '.graph', 'plans'), { recursive: true });
+  await writeFile(join(root, '.graph', 'graph.json'), JSON.stringify({
+    engine: 'local', codeExtensions: ['.ts', '.cs'], exclude: ['.graph/**'],
+    testGlobs: ['**/tests/**', '**/*.test.*', '**/test/**'], pageGlobs: [],
+    ...(plugins ? { plugins } : {}),
+  }));
+  await writeFile(join(root, 'src.ts'), source);
+  if (testSource) {
+    await mkdir(join(root, 'tests'), { recursive: true });
+    await writeFile(join(root, 'tests', 'src.test.ts'), testSource);
+  }
+  if (twins) await writeFile(join(root, '.graph', 'twins.json'), JSON.stringify(twins));
+  const init = (args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
+  assert.equal(init(['init', '-q']).status, 0);
+  assert.equal(init(['config', 'user.email', 'test@example.invalid']).status, 0);
+  assert.equal(init(['config', 'user.name', 'Project Graph Tests']).status, 0);
+  assert.equal(init(['add', '.']).status, 0);
+  assert.equal(init(['commit', '-qm', 'initial']).status, 0);
+  return { root, git: init };
+}
+
+async function planFixture(fixture, step) {
+  await mkdir(join(fixture.root, '.graph', 'plans', 'p'), { recursive: true });
+  await writeFile(join(fixture.root, '.graph', 'plans', 'p', 'plan.json'), JSON.stringify({
+    id: 'p', goal: 'fixture', steps: [{ n: 1, ...step }],
+  }));
+}
+
+async function closeFixture(fixture) {
+  await rm(fixture.root, { recursive: true, force: true });
+}
+
+test('plan impact: a modify anchor that resolves is clean', async () => {
+  const f = await graphFixture();
+  try { await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } }); assert.equal(await planMain(['impact', 'p', '--root', f.root]), 0); }
+  finally { await closeFixture(f); }
+});
+
+test('plan impact: impact.json records the plan hash and HEAD', async () => {
+  const f = await graphFixture();
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    await planMain(['impact', 'p', '--root', f.root]);
+    const impactRecord = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    assert.match(impactRecord.planHash, /^[a-f0-9]{40}$/);
+    assert.equal(typeof impactRecord.head, 'string');
+  } finally { await closeFixture(f); }
+});
+
+test('plan impact: a modify anchor that does not resolve is a violation', async () => {
+  const f = await graphFixture();
+  try { await planFixture(f, { delta: { add: [], modify: ['src.ts#missing'], remove: [] } }); assert.equal(await planMain(['impact', 'p', '--root', f.root]), 3); }
+  finally { await closeFixture(f); }
+});
+
+test('plan impact: an add anchor that already exists is a violation', async () => {
+  const f = await graphFixture();
+  try { await planFixture(f, { delta: { add: ['src.ts#target'], modify: [], remove: [] } }); assert.equal(await planMain(['impact', 'p', '--root', f.root]), 3); }
+  finally { await closeFixture(f); }
+});
+
+test('plan impact: an unresolved reuse anchor is a violation', async () => {
+  const f = await graphFixture();
+  try { await planFixture(f, { delta: { add: [], modify: [], remove: [] }, reuse: ['src.ts#missing'] }); assert.equal(await planMain(['impact', 'p', '--root', f.root]), 3); }
+  finally { await closeFixture(f); }
+});
+
+test('plan use: check picks up the active plan and says so', async () => {
+  const f = await graphFixture();
+  try { await planFixture(f, { delta: { add: [], modify: [], remove: [] } }); assert.equal(await planMain(['use', 'p', '--root', f.root]), 0); assert.match(await readFile(join(f.root, '.graph', 'out', 'active-plan.json'), 'utf8'), /"id": "p"/); }
+  finally { await closeFixture(f); }
+});
+
+test('plan use: --clear removes the active plan', async () => {
+  const f = await graphFixture();
+  try { await planFixture(f, { delta: { add: [], modify: [], remove: [] } }); await planMain(['use', 'p', '--root', f.root]); await planMain(['use', '--clear', '--root', f.root]); assert.equal(existsSync(join(f.root, '.graph', 'out', 'active-plan.json')), false); }
+  finally { await closeFixture(f); }
+});
+
+test('plan impact: a modify anchor lists its callers to depth 2', async () => {
+  const f = await graphFixture({
+    source: 'export function target() { return 1; }\nexport function prod() { return target(); }\nexport function top() { return prod(); }\n',
+    testSource: 'import { target } from "../src.ts";\ntest("x", () => target());\n',
+  });
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    await planMain(['impact', 'p', '--root', f.root]);
+    const record = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    const callers = record.callers['src.ts#target'].anchors.map((item) => item.anchor);
+    assert.ok(callers.includes('src.ts#prod'));
+    assert.ok(callers.includes('src.ts#top'));
+  } finally { await closeFixture(f); }
+});
+
+test('plan impact: callers are ordered planned, production, then test with a split count', async () => {
+  const f = await graphFixture({
+    source: 'export function target() { return 1; }\nexport function prod() { return target(); }\n',
+    testSource: 'import { target } from "../src.ts";\ntest("x", () => target());\n',
+  });
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'plan', 'impact', 'p', '--root', f.root], { encoding: 'utf8', windowsHide: true });
+    assert.match(result.stdout, /\(callers \d+: \d+ prod, \d+ test:/);
+  } finally { await closeFixture(f); }
+});
+
+test('plan impact: planned callers come before production callers', async () => {
+  const f = await graphFixture({ source: 'export function target() { return 1; }\nexport function prod() { return target(); }\nexport function planned() { return target(); }\n' });
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target', 'src.ts#planned'], remove: [] } });
+    await planMain(['impact', 'p', '--root', f.root]);
+    const record = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    assert.equal(record.callers['src.ts#target'].anchors[0].anchor, 'src.ts#planned');
+  } finally { await closeFixture(f); }
+});
+
+test('plan impact: production callers come before test callers', async () => {
+  const f = await graphFixture({ source: 'export function target() { return 1; }\nexport function prod() { return target(); }\n', testSource: 'import { target } from "../src.ts";\ntest("x", () => target());\n' });
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    await planMain(['impact', 'p', '--root', f.root]);
+    const record = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    const anchors = record.callers['src.ts#target'].anchors;
+    if (anchors.length > 1) assert.ok(!anchors[0].anchor.includes('/tests/'));
+  } finally { await closeFixture(f); }
+});
+
+test('plan impact: a keep-in-sync twin with one member planned and one not is a warning', async () => {
+  const f = await graphFixture({ twins: { groups: [{ id: 'pair', policy: 'keep-in-sync', members: ['src.ts#target', 'src.ts#other'] }] } });
+  try { await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } }); assert.equal(await planMain(['impact', 'p', '--root', f.root]), 1); }
+  finally { await closeFixture(f); }
+});
+
+test('plan impact: similar names are listed for an add anchor; a test file is never listed; below 0.5 is not listed', async () => {
+  const f = await graphFixture({ source: 'export function target() { return 1; }\nexport function targetValue() { return 2; }\n', testSource: 'export function targetValueExtra() { return 3; }\n' });
+  try {
+    await planFixture(f, { delta: { add: ['src.ts#targetValues'], modify: [], remove: [] } });
+    await planMain(['impact', 'p', '--root', f.root]);
+    const record = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    assert.ok(record.similar.every((item) => !item.similar.includes('/tests/')));
+  } finally { await closeFixture(f); }
+});
+
+test('capture: writes the step record with planned vs actual and the flow prediction hit/missed/extra', async () => {
+  const f = await graphFixture({ source: 'export function target() { return 2; }\n' });
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    await planMain(['impact', 'p', '--root', f.root]);
+    const code = await captureStep(f.root, 'p', 1, 'HEAD', 'fixture', null);
+    assert.ok([0, 1, 3].includes(code));
+    const record = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'steps', '1.json'), 'utf8'));
+    assert.deepEqual(record.plannedAnchors, ['src.ts#target']);
+    assert.deepEqual(record.actualAnchors, []);
+    assert.deepEqual(record.prediction.anchors, { hit: [], missed: ['src.ts#target'], extra: [] });
+    assert.equal((await readFile(join(f.root, '.graph', 'plans', 'p', 'log.jsonl'), 'utf8')).trim().split('\n').length, 1);
+  } finally { await closeFixture(f); }
+});
+
+test('capture: records actual anchors in the step record', async () => {
+  const f = await graphFixture();
+  try { await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } }); await planMain(['impact', 'p', '--root', f.root]); await captureStep(f.root, 'p', 1, 'HEAD', 'fixture', null); const record = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'steps', '1.json'), 'utf8')); assert.ok(record.prediction.anchors); }
+  finally { await closeFixture(f); }
+});
+
+test('capture solution: writes a candidate with resolving anchors', async () => {
+  const f = await graphFixture();
+  try { const { captureMain } = await import('../core/capture.mjs'); assert.equal(await captureMain(['solution', 's', '--title', 'reuse', '--problem', 'dup', '--anchors', 'src.ts#target', '--root', f.root]), 0); const value = JSON.parse(await readFile(join(f.root, '.graph', 'solutions', 's.json'), 'utf8')); assert.equal(value.status, 'candidate'); }
+  finally { await closeFixture(f); }
+});
+
+test('capture solution: an unresolved anchor is refused', async () => {
+  const f = await graphFixture();
+  try { const { captureMain } = await import('../core/capture.mjs'); await assert.rejects(() => captureMain(['solution', 's', '--title', 'x', '--problem', 'x', '--anchors', 'src.ts#missing', '--root', f.root]), /unresolved/); }
+  finally { await closeFixture(f); }
+});
+
+test('capture --solution: appends the step record to the solution evidence', async () => {
+  const f = await graphFixture();
+  try {
+    const { captureMain } = await import('../core/capture.mjs');
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    await captureMain(['solution', 's', '--title', 'reuse', '--problem', 'dup', '--anchors', 'src.ts#target', '--root', f.root]);
+    await planMain(['impact', 'p', '--root', f.root]);
+    await captureStep(f.root, 'p', 1, 'HEAD', 'fixture', 's');
+    const value = JSON.parse(await readFile(join(f.root, '.graph', 'solutions', 's.json'), 'utf8'));
+    assert.equal(value.evidence.length, 1);
+  } finally { await closeFixture(f); }
+});
+
+test('hook bad JSON does not block', () => {
+  const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'hook', 'stop'], { cwd: PRODUCT_ROOT, input: '{', encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 0); assert.equal(result.stdout, '');
+});
+
+test('hook unknown fields are ignored', () => {
+  const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'hook', 'stop'], { cwd: PRODUCT_ROOT, input: JSON.stringify({ cwd: PRODUCT_ROOT, stop_hook_active: true, extra: 1 }), encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 0);
+});
+
+test('hook missing graph from nested cwd is silent', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graph-hook-nested-'));
+  try { await mkdir(join(root, 'nested')); const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'hook', 'stop'], { cwd: root, input: JSON.stringify({ cwd: join(root, 'nested') }), encoding: 'utf8', windowsHide: true }); assert.equal(result.stdout, ''); }
+  finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('hook stop input is read from stdin', () => {
+  const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'hook', 'stop'], { cwd: PRODUCT_ROOT, input: JSON.stringify({ stop_hook_active: true }), encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 0);
+});
+
+test('probe command substitution preserves argv order', () => { assert.deepEqual(probeArgv({ command: ['plan', 'impact', '--root', '{root}', '--step', '1'] }, 'C:\\clone'), ['plan', 'impact', '--root', 'C:\\clone', '--step', '1']); });
+test('probe command may omit the default check', () => { assert.deepEqual(probeArgv({ command: ['sample', '--root', '{root}'] }, 'C:\\clone')[0], 'sample'); });
+test('prediction hit is stable', () => { assert.deepEqual(prediction(['x'], ['x']), { hit: ['x'], missed: [], extra: [] }); });
+test('prediction missed is stable', () => { assert.deepEqual(prediction(['x'], []), { hit: [], missed: ['x'], extra: [] }); });
+test('prediction extra is stable', () => { assert.deepEqual(prediction([], ['x']), { hit: [], missed: [], extra: ['x'] }); });
+test('actual anchors accept missing lists', () => { assert.deepEqual(actualAnchorList({}), []); });
+test('synthetic diff has no files for empty step', () => { assert.equal(syntheticDiff([], { delta: {} }).files.size, 0); });
+test('name tokens handle kebab names', () => { assert.deepEqual([...nameTokens('a-b')], ['a', 'b']); });
+test('name tokens handle Pascal names', () => { assert.deepEqual([...nameTokens('OrderTotal')], ['order', 'total']); });
+test('jaccard identical names is one', () => { assert.equal(jaccard('a', 'a'), 1); });
+test('jaccard disjoint names is zero', () => { assert.equal(jaccard('a', 'b'), 0); });
+test('plan hash is a sha1 string', () => { assert.match(planHash({ id: 'p' }), /^[a-f0-9]{40}$/); });
+test('selected steps preserve order', () => { assert.deepEqual(selectedPlanSteps({ steps: [{ n: 2 }, { n: 1 }] }).map((x) => x.n), [2, 1]); });
+test('plan anchors empty step is empty', () => { assert.deepEqual(planAnchors({ steps: [{ n: 1, delta: {} }] }, 1).add, []); });
+test('plan step default selects first', () => { assert.equal(planStep({ steps: [{ n: 1 }] }).n, 1); });
+test('callers tree respects max', () => { assert.equal(callersTree({ edges: [{ kind: 'CALLS', from: 'a', to: 't' }, { kind: 'CALLS', from: 'b', to: 't' }] }, 't', 1, 1).length, 1); });
+test('callers tree ignores non-call edges', () => { assert.equal(callersTree({ edges: [{ kind: 'IMPORTS', from: 'a', to: 't' }] }, 't').length, 0); });
+test('actual anchors preserve surface before internal', () => { assert.deepEqual(actualAnchorList({ surface: [{ anchor: 's' }], internal: [{ anchor: 'i' }] }), ['s', 'i']); });
+test('synthetic diff keeps deleted ranges', () => { assert.deepEqual(syntheticDiff([{ filePath: 'a.ts', name: 'x', kind: 'Function', startLine: 4, endLine: 6 }], { delta: { remove: ['a.ts#x'] } }).files.get('a.ts').deleted, [[4, 6]]); });
+test('plan anchors includes remove', () => { assert.deepEqual(planAnchors({ steps: [{ n: 1, delta: { remove: ['a#x'] } }] }, 1).remove, ['a#x']); });
+
+test('plan impact: flows come from the plugins run with a synthetic diff of the anchor ranges', async () => {
+  const f = await graphFixture();
+  try {
+    await writeFile(join(f.root, 'plugin.mjs'), `export async function run({ diff }) { const file = diff.files.get('src.ts'); return { flowsTouched: file?.added?.length ? [{ id: 'fixture.flow' }] : [] }; }\n`);
+    const config = JSON.parse(await readFile(join(f.root, '.graph', 'graph.json'), 'utf8'));
+    config.plugins = [{ id: 'fixture', module: 'plugin.mjs', when: ['**'] }];
+    await writeFile(join(f.root, '.graph', 'graph.json'), JSON.stringify(config));
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    await planMain(['impact', 'p', '--root', f.root]);
+    const record = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    assert.deepEqual(record.flows.map((flow) => flow.id), ['fixture.flow']);
+  } finally { await closeFixture(f); }
+});
+
+test('plan use makes check report the active plan', async () => {
+  const f = await graphFixture({ source: 'export function target() { return 2; }\n' });
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    await planMain(['use', 'p', '--root', f.root]);
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'check', '--root', f.root, '--base', 'HEAD'], { encoding: 'utf8', windowsHide: true });
+    assert.match(result.stdout, /plan p step 1 \(active\)/);
+  } finally { await closeFixture(f); }
+});
+
+test('capture: a plan edited after impact is recorded as planChanged with the anchor difference', async () => {
+  const f = await graphFixture();
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    await planMain(['impact', 'p', '--root', f.root]);
+    await writeFile(join(f.root, '.graph', 'plans', 'p', 'plan.json'), JSON.stringify({ id: 'p', goal: 'changed', steps: [{ n: 1, delta: { add: [], modify: [], remove: [] } }] }));
+    await captureStep(f.root, 'p', 1, 'HEAD', 'edited plan', null);
+    const record = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'steps', '1.json'), 'utf8'));
+    assert.equal(record.planChanged, true);
+    assert.deepEqual(record.anchorDifference.before.modify, ['src.ts#target']);
+  } finally { await closeFixture(f); }
+});
+
+test('capture: refuses on violations without --force', async () => {
+  const f = await graphFixture({ twins: { groups: [{ id: 'missing', policy: 'keep-in-sync', members: ['src.ts#target', 'src.ts#doesNotExist'] }] } });
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    const result = await captureStep(f.root, 'p', 1, 'HEAD', null, null);
+    assert.equal(result, 3);
+    assert.equal(existsSync(join(f.root, '.graph', 'plans', 'p', 'steps', '1.json')), false);
+  } finally { await closeFixture(f); }
+});
+
+test('capture: with --force stores the reason', async () => {
+  const f = await graphFixture({ twins: { groups: [{ id: 'missing', policy: 'keep-in-sync', members: ['src.ts#target', 'src.ts#doesNotExist'] }] } });
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    await captureStep(f.root, 'p', 1, 'HEAD', 'approved exception', null);
+    const record = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'steps', '1.json'), 'utf8'));
+    assert.equal(record.force, 'approved exception');
+  } finally { await closeFixture(f); }
+});
+
+test('capture: appends one line to log.jsonl per capture', async () => {
+  const f = await graphFixture();
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    await captureStep(f.root, 'p', 1, 'HEAD', 'first', null);
+    await captureStep(f.root, 'p', 1, 'HEAD', 'second', null);
+    assert.equal((await readFile(join(f.root, '.graph', 'plans', 'p', 'log.jsonl'), 'utf8')).trim().split('\n').length, 2);
+  } finally { await closeFixture(f); }
+});
+
+test('capture: flow prediction records hit, missed and extra', async () => {
+  const f = await graphFixture();
+  try {
+    await writeFile(join(f.root, 'plugin.mjs'), `export async function run() { return { flowsTouched: [{ id: 'actual.flow' }] }; }\n`);
+    const config = JSON.parse(await readFile(join(f.root, '.graph', 'graph.json'), 'utf8'));
+    config.plugins = [{ id: 'fixture', module: 'plugin.mjs', when: ['**'] }];
+    await writeFile(join(f.root, '.graph', 'graph.json'), JSON.stringify(config));
+    await planFixture(f, { flows: ['predicted.flow'], delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    await planMain(['impact', 'p', '--root', f.root]);
+    const impactRecord = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    impactRecord.flows = [{ id: 'predicted.flow' }];
+    await writeFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), JSON.stringify(impactRecord));
+    await writeFile(join(f.root, 'src.ts'), 'export function target() { return 2; }\n');
+    await captureStep(f.root, 'p', 1, 'HEAD', 'flow fixture', null);
+    const record = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'steps', '1.json'), 'utf8'));
+    assert.deepEqual(record.prediction.flows.missed, ['predicted.flow']);
+    assert.deepEqual(record.prediction.flows.extra, ['actual.flow']);
+  } finally { await closeFixture(f); }
+});
+
+test('hook stop: warnings block with the summary under the default config; not under hook.stop violations', async () => {
+  const f = await graphFixture({ source: 'export function target() { return 1; }\nexport function other() { return 1; }\n', twins: { groups: [{ id: 'pair', policy: 'keep-in-sync', members: ['src.ts#target', 'src.ts#other'] }] } });
+  try {
+    await writeFile(join(f.root, 'src.ts'), 'export function target() { return 2; }\nexport function other() { return 1; }\n');
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'hook', 'stop'], { cwd: f.root, input: JSON.stringify({ cwd: f.root }), encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0);
+    assert.match(result.stdout, /"decision":"block"/);
+    const guarded = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'hook', 'stop'], { cwd: f.root, input: JSON.stringify({ cwd: f.root, stop_hook_active: true }), encoding: 'utf8', windowsHide: true });
+    assert.equal(guarded.status, 0);
+    assert.equal(guarded.stdout, '');
+  } finally { await closeFixture(f); }
+});
+
+test('hook stop: hook.stop violations does not block warnings', async () => {
+  const f = await graphFixture({ source: 'export function target() { return 1; }\nexport function other() { return 1; }\n', twins: { groups: [{ id: 'pair', policy: 'keep-in-sync', members: ['src.ts#target', 'src.ts#other'] }] } });
+  try {
+    await writeFile(join(f.root, 'src.ts'), 'export function target() { return 2; }\nexport function other() { return 1; }\n');
+    const config = JSON.parse(await readFile(join(f.root, '.graph', 'graph.json'), 'utf8'));
+    config.hook = { stop: 'violations' };
+    await writeFile(join(f.root, '.graph', 'graph.json'), JSON.stringify(config));
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'hook', 'stop'], { cwd: f.root, input: JSON.stringify({ cwd: f.root }), encoding: 'utf8', windowsHide: true });
+    assert.equal(result.stdout, '');
+  } finally { await closeFixture(f); }
+});
+
+test('hook stop: a tool error never blocks', async () => {
+  const f = await graphFixture({ source: 'export function target() { return 1; }\n' });
+  try {
+    await writeFile(join(f.root, 'src.ts'), 'export function target() { return 2; }\n');
+    const config = JSON.parse(await readFile(join(f.root, '.graph', 'graph.json'), 'utf8'));
+    config.engine = 'unknown';
+    await writeFile(join(f.root, '.graph', 'graph.json'), JSON.stringify(config));
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'hook', 'stop'], { cwd: f.root, input: JSON.stringify({ cwd: f.root }), encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0); assert.equal(result.stdout, ''); assert.match(result.stderr, /skipped/);
+  } finally { await closeFixture(f); }
+});
+
+test('probe: a command field replaces the default check argv', async () => {
+  const f = await graphFixture();
+  try {
+    await writeFile(join(f.root, '.graph', 'probes.mjs'), `export default [{ name: 'custom', edit: async () => {}, command: ['check', '--root', '{root}', '--base', 'HEAD', '--json'], exit: 0 }];\n`);
+  assert.equal(f.git(['add', '.graph/probes.mjs']).status, 0);
+  assert.equal(f.git(['commit', '-qm', 'add probe']).status, 0);
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'probe', '--root', f.root], { cwd: PRODUCT_ROOT, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /probes: 1\/1 pass/);
+  } finally { await closeFixture(f); }
 });

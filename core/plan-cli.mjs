@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createLocalEngine } from './engine-local.mjs';
-import { readGraphConfig } from './config.mjs';
+import { matchesGlob, readGraphConfig } from './config.mjs';
 import { buildProjectGraph } from './graph.mjs';
 import { callersTree } from './callers.mjs';
 import { runPlugins } from './plugins.mjs';
@@ -97,7 +97,13 @@ export async function impact(root, id, stepNumber, json = false, base = 'HEAD') 
   const plannedSet = new Set([...anchors.add, ...anchors.modify, ...anchors.remove]);
   for (const anchor of [...anchors.modify, ...anchors.remove]) {
     const tree = callersTree(graph, anchor, 2, 5);
-    tree.sort((left, right) => Number(plannedSet.has(right.anchor)) - Number(plannedSet.has(left.anchor)));
+    tree.sort((left, right) => {
+      const planned = Number(plannedSet.has(right.anchor)) - Number(plannedSet.has(left.anchor));
+      if (planned) return planned;
+      const leftTest = matchesGlob(left.anchor.split('#', 1)[0], config.testGlobs ?? []);
+      const rightTest = matchesGlob(right.anchor.split('#', 1)[0], config.testGlobs ?? []);
+      return Number(leftTest) - Number(rightTest);
+    });
     callers[anchor] = { count: tree.length, anchors: tree };
   }
   const twinData = existsSync(join(root, '.graph', 'twins.json'))
@@ -165,7 +171,11 @@ export async function impact(root, id, stepNumber, json = false, base = 'HEAD') 
     lines: [
       `plan ${id} step ${step.n}: ${plan.goal ?? ''}`,
       ...[...anchors.modify, ...anchors.remove].map((anchor) =>
-        `modify/remove ${anchor} (callers ${callers[anchor]?.count ?? 0}: ${(callers[anchor]?.anchors ?? []).slice(0, 5).map((item) => item.anchor).join(', ') || 'none'})`),
+        (() => {
+          const items = callers[anchor]?.anchors ?? [];
+          const test = items.filter((item) => matchesGlob(item.anchor.split('#', 1)[0], config.testGlobs ?? [])).length;
+          return `modify/remove ${anchor} (callers ${callers[anchor]?.count ?? 0}: ${items.length - test} prod, ${test} test: ${items.map((item) => item.anchor).join(', ') || 'none'})`;
+        })()),
       ...twins.map((group) => `twin ${group.id}: ${group.policy}`),
       ...similar.map((item) => `similar: ${item.similar} (name ${item.score.toFixed(2)})`),
       ...flowLines,
