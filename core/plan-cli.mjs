@@ -94,18 +94,16 @@ export async function impact(root, id, stepNumber, json = false, base = 'HEAD') 
   }
   const graph = await engine.projectGraph();
   const callers = {};
+  const plannedSet = new Set([...anchors.add, ...anchors.modify, ...anchors.remove]);
   for (const anchor of [...anchors.modify, ...anchors.remove]) {
     const tree = callersTree(graph, anchor, 2, 5);
-    const changedFiles = new Set(stepFiles(step));
-    tree.sort((left, right) => Number(changedFiles.has(right.anchor.split('#', 1)[0])) -
-      Number(changedFiles.has(left.anchor.split('#', 1)[0])));
+    tree.sort((left, right) => Number(plannedSet.has(right.anchor)) - Number(plannedSet.has(left.anchor)));
     callers[anchor] = { count: tree.length, anchors: tree };
   }
   const twinData = existsSync(join(root, '.graph', 'twins.json'))
     ? JSON.parse(readFileSync(join(root, '.graph', 'twins.json'), 'utf8')) : { groups: [] };
   const twins = [];
   const warnings = [];
-  const plannedSet = new Set([...anchors.add, ...anchors.modify, ...anchors.remove]);
   for (const group of twinData.groups ?? []) {
     const changed = (group.members ?? []).filter((anchor) => plannedSet.has(anchor));
     if (!changed.length) continue;
