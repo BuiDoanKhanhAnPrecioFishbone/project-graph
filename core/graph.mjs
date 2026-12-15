@@ -74,9 +74,20 @@ function sourceSymbol(fact, enclosing) {
   return symbolFor(fact, name, className)[0] ?? symbolFor(fact, enclosing)[0] ?? null;
 }
 
+// Keys of the edges already in each array, so a duplicate check is a set lookup, not a scan of every edge.
+const edgeKeys = new WeakMap();
+const edgeKey = (edge) => `${edge.kind}|${edge.from}|${edge.to}|${edge.line ?? ''}`;
+
 function addEdge(edges, edge) {
-  const key = `${edge.kind}|${edge.from}|${edge.to}|${edge.line ?? ''}`;
-  if (!edges.some((item) => `${item.kind}|${item.from}|${item.to}|${item.line ?? ''}` === key)) edges.push(edge);
+  let keys = edgeKeys.get(edges);
+  if (!keys || keys.size !== edges.length) {
+    keys = new Set(edges.map(edgeKey));
+    edgeKeys.set(edges, keys);
+  }
+  const key = edgeKey(edge);
+  if (keys.has(key)) return;
+  keys.add(key);
+  edges.push(edge);
 }
 
 function buildTsEdges(facts, options, edges, unresolved) {
@@ -127,6 +138,14 @@ function buildCsEdges(facts, options, edges, unresolved) {
     }
   }
   const registrations = options.registrations ?? facts.flatMap((fact) => fact.metadata?.registrations ?? []);
+  // Registered implementations per interface name, built once: looking them up per call site was most of the build time.
+  const implsByIface = new Map();
+  for (const item of registrations ?? []) {
+    if (!item.impl) continue;
+    const key = baseName(item.iface);
+    if (!implsByIface.has(key)) implsByIface.set(key, []);
+    implsByIface.get(key).push(baseName(item.impl));
+  }
   const typeInfo = new Map(facts.flatMap((fact) => (fact.metadata?.types ?? []).map((type) => [`${fact.filePath}:${type.name}`, { ...type, fact }])));
   const typesByName = new Map();
   for (const type of typeInfo.values()) {
@@ -178,7 +197,7 @@ function buildCsEdges(facts, options, edges, unresolved) {
       }
       let targets = [];
       const iface = receiverType && baseName(receiverType);
-      const impls = (registrations ?? []).filter((item) => baseName(item.iface) === iface && item.impl).map((item) => baseName(item.impl));
+      const impls = (iface && implsByIface.get(iface)) || [];
       if (impls.length) {
         targets = [...new Set(impls)].flatMap((impl) => byType(impl).filter((method) => method.name === site.name));
         if (targets.length) via = 'registration';

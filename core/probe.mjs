@@ -53,19 +53,27 @@ async function runOne(root, probe, verbose) {
     cloneRoot = await clone(root);
     await copyProbeCache(root, cloneRoot, probe);
     await probe.edit(cloneRoot, createProbeKit());
+    const started = Date.now();
     const result = command(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), ...probeArgv(probe, cloneRoot)], PRODUCT_ROOT);
+    const wallSeconds = Math.round((Date.now() - started) / 100) / 10;
     const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
     const summary = output.split(/\r?\n/)[0] ?? '';
-    const duration = Number(/· ([\d.]+) s$/.exec(summary)?.[1]);
+    // A check prints its own time on the summary line; any other command (probe `command`) is timed by the wall clock.
+    const reported = Number(/· ([\d.]+) s$/.exec(summary)?.[1]);
+    const duration = Number.isFinite(reported) ? reported : wallSeconds;
+    const label = Number.isFinite(reported) ? 'check' : 'run';
     const expected = (probe.expect ?? []).every((pattern) => new RegExp(pattern).test(output));
     const forbidden = (probe.notExpect ?? []).some((pattern) => new RegExp(pattern).test(output));
-    const ok = result.status === (probe.exit ?? 1) && expected && !forbidden &&
-      (probe.maxSeconds == null || (Number.isFinite(duration) && duration < probe.maxSeconds));
-    if (!ok) {
-      process.stdout.write(`FAIL ${probe.name}: expected exit ${probe.exit ?? 1}, got ${result.status}\n${output}\n`);
+    const reasons = [];
+    if (result.status !== (probe.exit ?? 1)) reasons.push(`expected exit ${probe.exit ?? 1}, got ${result.status}`);
+    if (!expected) reasons.push('an expected pattern is missing');
+    if (forbidden) reasons.push('a forbidden pattern is present');
+    if (probe.maxSeconds != null && !(duration < probe.maxSeconds)) reasons.push(`${duration} s is over the ${probe.maxSeconds} s limit`);
+    if (reasons.length) {
+      process.stdout.write(`FAIL ${probe.name}: ${reasons.join('; ')}\n${output}\n`);
       return false;
     }
-    process.stdout.write(`PASS ${probe.name} (check ${duration} s${probe.cold ? '' : ', warm'})\n`);
+    process.stdout.write(`PASS ${probe.name} (${label} ${duration} s${probe.cold ? '' : ', warm'})\n`);
     if (verbose) process.stdout.write(`${output}\n`);
     return true;
   } catch (error) {
