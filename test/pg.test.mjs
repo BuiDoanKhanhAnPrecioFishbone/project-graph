@@ -17,6 +17,7 @@ import { renderSummary } from '../core/report.mjs';
 import { copyFunction, insertInFunction } from '../core/probe-kit.mjs';
 import { buildProjectGraph } from '../core/graph.mjs';
 import { callersTree } from '../core/callers.mjs';
+import { formatSampleEdge, sampleEdges } from '../.graph/sample-edges.mjs';
 
 test('git-diff parses added and deleted line ranges', () => {
   const diff = [
@@ -962,4 +963,33 @@ test('summary: the first line reports parsed and cached file counts', () => {
 test('cache: the summary of a warm second run reports 0 parsed for an unchanged tree', () => {
   const summary = renderSummary({ base: 'HEAD', engine: 'local', surface: [], internal: [], counts: { added: 0, modified: 0 }, warnings: [], infos: [], pluginLines: [], anchorResolved: 0, anchorTotal: 0, exitCode: 0, indexSummary: { files: 10, parsed: 0, cached: 10 } });
   assert.match(summary, /index 10 files \(0 parsed, 10 cached\)/);
+});
+
+test('sample edges: seeded production sample keeps the requested language split', () => {
+  const edges = [
+    ...Array.from({ length: 4 }, (_, i) => ({ kind: 'CALLS', from: `api/A${i}.cs#A${i}.Run`, to: 'api/B.cs#B.Run', status: 'exact', line: i + 1 })),
+    ...Array.from({ length: 4 }, (_, i) => ({ kind: 'CALLS', from: `web/a${i}.ts#run`, to: 'web/b.ts#run', status: 'candidate', line: i + 1 })),
+    { kind: 'IMPORTS', from: 'api/A.cs', to: 'api/B.cs', status: 'exact', line: 1 },
+  ];
+  const first = sampleEdges(edges, { seed: 1, n: 4 });
+  const second = sampleEdges(edges, { seed: 1, n: 4 });
+  assert.deepEqual(first, second);
+  assert.equal(first.filter((edge) => edge.from.startsWith('api/')).length, 2);
+  assert.equal(first.filter((edge) => edge.from.startsWith('web/')).length, 2);
+});
+
+test('sample edges: formatted output includes status, target and source line', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graph-sample-edge-'));
+  await mkdir(join(root, 'api'), { recursive: true });
+  await writeFile(join(root, 'api', 'A.cs'), 'line one\n  target();\n');
+  const actual = formatSampleEdge(root, {
+    kind: 'CALLS',
+    from: 'api/A.cs#A.Run',
+    to: 'api/B.cs#B.Run',
+    status: 'exact',
+    line: 2,
+  }, 1);
+  await rm(root, { recursive: true, force: true });
+  assert.match(actual, /^01 C# exact api\/A\.cs#A\.Run line 2: target\(\);/);
+  assert.match(actual, /-> api\/B\.cs#B\.Run$/);
 });
