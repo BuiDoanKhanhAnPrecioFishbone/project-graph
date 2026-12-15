@@ -8,13 +8,23 @@ Install the skill in four parts:
    ```json
    {
      "hooks": {
-       "Stop": [{
-         "type": "command",
-         "command": "node <project-graph>/bin/pg.mjs hook stop"
-       }]
+       "Stop": [
+         {
+           "hooks": [
+             {
+               "type": "command",
+               "command": "node <project-graph>/bin/pg.mjs hook stop",
+               "timeout": 120
+             }
+           ]
+         }
+       ]
      }
    }
    ```
+
+   Each `Stop` entry holds a `hooks` array; a command placed directly in `Stop` is not run. Keep `timeout` (seconds)
+   above `hook.timeoutSeconds` (default 90), so the check gives up and lets the agent stop before Claude Code kills it.
 
 3. Put the CLI on `PATH` with `npm link`, or run `node <project-graph>/bin/pg.mjs`.
 4. Turn it off by removing the skill link and the Stop hook entry.
