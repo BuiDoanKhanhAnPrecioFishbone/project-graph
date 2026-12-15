@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { runCheck } from './check.mjs';
 import { createLocalEngine } from './engine-local.mjs';
 import { readGraphConfig } from './config.mjs';
@@ -45,12 +45,16 @@ export async function captureStep(root, id, stepNumber, base, forceReason, solut
   const actualDiff = prediction(plannedAnchorList, actual);
   const flowPrediction = prediction(plannedFlows(impact ?? {}), actualFlows(result));
   const currentHead = git(root, ['rev-parse', 'HEAD']);
+  const dirtyTree = Boolean(git(root, ['status', '--porcelain']));
+  const baseSha = git(root, ['rev-parse', effectiveBase]);
+  const headSha = git(root, ['rev-parse', 'HEAD']);
   const record = {
     id, step: step.n, time: new Date().toISOString(),
-    base: git(root, ['rev-parse', effectiveBase]), head: currentHead,
-    dirty: Boolean(git(root, ['status', '--porcelain'])),
-    checkExitCode: result.exitCode, checkSeconds: result.durationSeconds,
+    base: baseSha, head: headSha, baseSha, headSha,
+    dirty: dirtyTree, dirtyTree,
+    checkExitCode: result.exitCode, checkExit: result.exitCode, checkSeconds: result.durationSeconds,
     planned: result.planActual ?? [], actual: actual.map((anchor) => ({ anchor })),
+    plannedAnchors: plannedAnchorList, actualAnchors: actual,
     plannedNotDone: result.planMissing ?? [],
     warnings: result.warnings ?? [], twinWarnings: (result.warnings ?? []).filter((item) => item.startsWith('twin ')),
     duplicateWarnings: (result.warnings ?? []).filter((item) => item.startsWith('dup ')),
@@ -69,7 +73,7 @@ export async function captureStep(root, id, stepNumber, base, forceReason, solut
     const solutionPath = join(root, '.graph', 'solutions', `${solutionId}.json`);
     if (!existsSync(solutionPath)) throw new Error(`Missing solution: ${solutionId}`);
     const solution = JSON.parse(readFileSync(solutionPath, 'utf8'));
-    solution.evidence = [...new Set([...(solution.evidence ?? []), stepPath.replaceAll('\\', '/')])];
+    solution.evidence = [...new Set([...(solution.evidence ?? []), relative(root, stepPath).replaceAll('\\', '/')])];
     writeJson(solutionPath, solution);
   }
   process.stdout.write(`capture ${id} step ${step.n}: ${stepPath}\n`);

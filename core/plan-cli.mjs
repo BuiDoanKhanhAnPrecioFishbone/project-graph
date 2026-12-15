@@ -129,10 +129,18 @@ export async function impact(root, id, stepNumber, json = false, base = 'HEAD') 
   const similar = [];
   for (const anchor of anchors.add) {
     const name = anchor.split('#').at(-1)?.split('.').at(-1) ?? anchor;
-    const kind = name.includes('.') ? name.split('.').at(-1) : null;
+    const file = anchor.split('#', 1)[0].replace(/^[A-Z]+\\s+/, '');
+    const qualified = anchor.split('#').at(-1) ?? '';
+    const expectedKinds = anchor.match(/^[A-Z]+\\s+/)
+      ? new Set(['Route'])
+      : qualified.includes('.')
+        ? new Set(['Method', 'Function'])
+        : file.endsWith('.ts') || file.endsWith('.tsx') || file.endsWith('.js') || file.endsWith('.mjs')
+          ? new Set(['Function', 'Class', 'Interface'])
+          : new Set(['Class', 'Method']);
     const candidates = symbols
       .filter((symbol) => !config.testGlobs?.some((glob) => glob.includes('test') && symbol.filePath.includes('test')))
-      .filter((symbol) => !kind || symbol.name)
+      .filter((symbol) => expectedKinds.has(symbol.kind))
       .map((symbol) => ({ symbol, score: jaccard(name, symbol.name) }))
       .filter((item) => item.score >= 0.5)
       .sort((left, right) => right.score - left.score || anchorFor(left.symbol).localeCompare(anchorFor(right.symbol)))
