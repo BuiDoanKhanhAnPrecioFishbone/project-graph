@@ -38,6 +38,11 @@ export function sampleEdges(edges, { seed = 1, n = 20, exclude = [], via = null 
   const calls = (edges ?? []).filter((edge) => edge.kind === 'CALLS' &&
     (!via || edge.via === via) &&
     !matchesGlob(String(edge.from ?? '').split('#', 1)[0], exclude));
+  const random = randomUnit(seed);
+  if (via) {
+    if (calls.length < n) throw new Error(`not enough CALLS edges via ${via} for ${n} samples`);
+    return shuffled(calls, random).slice(0, n);
+  }
   const groups = new Map([
     ['C#', calls.filter((edge) => languageOf(edge) === 'C#')],
     ['TS', calls.filter((edge) => languageOf(edge) === 'TS')],
@@ -47,7 +52,6 @@ export function sampleEdges(edges, { seed = 1, n = 20, exclude = [], via = null 
   if (groups.get('C#').length < csharpCount || groups.get('TS').length < tsCount) {
     throw new Error(`not enough non-test CALLS edges for ${csharpCount} C# and ${tsCount} TS samples`);
   }
-  const random = randomUnit(seed);
   return shuffled([
     ...shuffled(groups.get('C#'), random).slice(0, csharpCount),
     ...shuffled(groups.get('TS'), random).slice(0, tsCount),
