@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
 import { realpathSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { main as checkMain } from '../core/check.mjs';
 import { main as dupsMain } from '../core/dups-cli.mjs';
 import { main as probeMain } from '../core/probe.mjs';
@@ -10,10 +11,11 @@ import { main as callersMain } from '../core/callers.mjs';
 import { planMain } from '../core/plan-cli.mjs';
 import { captureMain } from '../core/capture.mjs';
 import { hookMain } from '../core/hook.mjs';
+import { main as viewMain } from '../core/view.mjs';
 
 export function usage() {
   return [
-    'Usage: pg <check|dups|callers|probe|sample|plan|capture|hook> [options]',
+    'Usage: pg <check|dups|callers|probe|sample|plan|capture|hook|view|view-probe> [options]',
     '  pg check [--root DIR] [--base REF] [--plan ID] [--step N] [--json]',
     '  pg dups [--root DIR] [--top N] [--min-body X]',
     '  pg probe [--root DIR] [--verbose] [--only P1,P3]',
@@ -36,6 +38,13 @@ export async function main(argv = process.argv.slice(2)) {
   if (command === 'plan') return planMain(args);
   if (command === 'capture') return captureMain(args);
   if (command === 'hook') return hookMain(args);
+  if (command === 'view') return viewMain(args);
+  if (command === 'view-probe') {
+    const rootIndex = args.indexOf('--root');
+    const root = rootIndex >= 0 ? args[rootIndex + 1] : process.cwd();
+    const probe = await import(pathToFileURL(join(root, '.graph', 'view-probe.mjs')).href);
+    return probe.main({ root });
+  }
   process.stderr.write(`Unknown command ${command}\n${usage()}\n`);
   return 2;
 }

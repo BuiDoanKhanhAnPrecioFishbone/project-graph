@@ -65,7 +65,8 @@ function resolveImport(from, specifier, options) {
 }
 
 function symbolFor(facts, name, className = null) {
-  return (facts?.symbols ?? []).filter((symbol) => symbol.name === name && (!className || symbol.className === className));
+  return (facts?.symbols ?? []).filter((symbol) => symbol.kind !== 'TestCase' &&
+    symbol.name === name && (!className || symbol.className === className));
 }
 
 function sourceSymbol(fact, enclosing) {

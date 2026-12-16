@@ -17,6 +17,7 @@ import { baseFor, gitRef } from './base.mjs';
 export async function runCheck(options = {}) {
   const root = options.root ?? process.cwd();
   const started = Date.now();
+  const phaseSeconds = { index: 0, engine: 0, plugins: 0 };
   try {
     const config = options.config ?? readGraphConfig(root);
     const baseChoice = baseFor(root, {
@@ -49,6 +50,8 @@ export async function runCheck(options = {}) {
       const refreshed = await adapter.refresh();
       indexSeconds = Math.round((refreshed.durationMs ?? 0) / 100) / 10;
     }
+    phaseSeconds.index = Math.round((Date.now() - started) / 100) / 10;
+    const engineStarted = Date.now();
     const symbols = options.symbols ?? await adapter.symbolsInFiles(diff.changedFiles);
     const source = options.source ?? new Map(diff.changedFiles.map((path) => [
       path, existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : '',
@@ -101,6 +104,7 @@ export async function runCheck(options = {}) {
         pluginLines: [],
         indexSeconds: 0,
         indexSummary: { files: 0, parsed: 0, cached: 0 },
+        phaseSeconds,
         edges: [],
         durationSeconds: Math.round((Date.now() - started) / 100) / 10,
         anchorTotal: 0,
@@ -173,7 +177,9 @@ export async function runCheck(options = {}) {
     const addCallers = (node) => {
       const edges = (incoming.get(node.anchor) ?? []).slice().sort((a, b) =>
         Number(changedSet.has(b.from)) - Number(changedSet.has(a.from)) || String(a.from).localeCompare(String(b.from)));
-      node.callers = edges.map((edge) => ({ anchor: edge.from, status: edge.status, line: edge.line }));
+      node.callers = [...new Map(edges.map((edge) => [
+        edge.from, { anchor: edge.from, status: edge.status, line: edge.line },
+      ])).values()];
       if (!node.surface) {
         const unchangedSurface = [...new Set(edges.map((edge) => edge.from))]
           .filter((anchor) => !changedSet.has(anchor) && (completeSurface.has(anchor) || isSurfaceCaller(anchor)));
@@ -183,6 +189,8 @@ export async function runCheck(options = {}) {
       }
     };
     for (const node of [...surface, ...internal]) addCallers(node);
+    phaseSeconds.engine = Math.round((Date.now() - engineStarted) / 100) / 10;
+    const pluginsStarted = Date.now();
     const pluginReports = await runPlugins({
       root,
       base: baseChoice.base,
@@ -193,6 +201,7 @@ export async function runCheck(options = {}) {
       plan,
       step: effectiveStep,
     });
+    phaseSeconds.plugins = Math.round((Date.now() - pluginsStarted) / 100) / 10;
     const pluginWarnings = pluginReports.flatMap((report) => report.flowWarnings ?? []);
     const pluginInfos = pluginReports.flatMap((report) => report.flowInfos ?? []);
     const pluginLines = pluginReports.flatMap((report) => {
@@ -235,6 +244,7 @@ export async function runCheck(options = {}) {
       pluginLines,
       indexSeconds,
       indexSummary,
+      phaseSeconds,
       edges: (graph.edges ?? []).filter((edge) => changedSet.has(edge.from) || changedSet.has(edge.to)),
       durationSeconds: Math.round((Date.now() - started) / 100) / 10,
       anchorTotal,
@@ -269,6 +279,7 @@ export async function runCheck(options = {}) {
       engine: options.engine ?? 'local',
       error: error instanceof Error ? error.message : String(error),
       summary: `check error: ${error instanceof Error ? error.message : String(error)}`,
+      phaseSeconds,
     };
   }
 }

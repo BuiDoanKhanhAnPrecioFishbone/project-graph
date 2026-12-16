@@ -28,6 +28,8 @@ import { actualAnchorList, prediction, syntheticDiff } from '../core/plan-cli.mj
 import { captureStep } from '../core/capture.mjs';
 import { planMain } from '../core/plan-cli.mjs';
 import { baseFor } from '../core/base.mjs';
+import { buildBlocks, buildReviewItems, parseViewPatch, renderViewHtml } from '../core/view.mjs';
+import { symbols as tsSymbols } from '../plugins/lang-ts/index.mjs';
 
 const PRODUCT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const FAKE_ROOT = mkdtempSync(join(tmpdir(), 'graph-fake-root-'));
@@ -2121,5 +2123,164 @@ test('probe: a command field replaces the default check argv', async () => {
     const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'probe', '--root', f.root], { cwd: PRODUCT_ROOT, encoding: 'utf8', windowsHide: true });
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
     assert.match(result.stdout, /probes: 1\/1 pass/);
+  } finally { await closeFixture(f); }
+});
+
+test('view: each changed line is placed once; p equals t', () => {
+  const parsed = parseViewPatch([
+    'diff --git a/src.ts b/src.ts',
+    '@@ -1,8 +1,9 @@',
+    '+import { x } from "./x";',
+    ' export class Outer {',
+    '   method() {',
+    '+    return x;',
+    '   }',
+    ' }',
+  ].join('\n'));
+  const result = buildBlocks(parsed, [
+    { id: 'src.ts#Outer', file: 'src.ts', kind: 'Class', start: 2, end: 6 },
+    { id: 'src.ts#Outer.method', file: 'src.ts', kind: 'Method', start: 3, end: 5 },
+  ]);
+  assert.equal(result.linePlaced, result.lineTotal);
+  assert.equal(result.linePlaced, 2);
+  assert.equal(result.blocks.reduce((sum, block) => sum + block.add + block.del, 0), 2);
+});
+
+test('view: the smallest symbol owns a line; a nested function folds into its parent', () => {
+  const parsed = parseViewPatch([
+    'diff --git a/src.ts b/src.ts',
+    '@@ -1,7 +1,8 @@',
+    ' export function outer() {',
+    '   function inner() {',
+    '+    return 2;',
+    '   }',
+    '   return inner();',
+    ' }',
+  ].join('\n'));
+  const result = buildBlocks(parsed, [
+    { id: 'src.ts#outer', file: 'src.ts', kind: 'Function', start: 1, end: 6 },
+    { id: 'src.ts#inner', file: 'src.ts', kind: 'Function', start: 2, end: 4 },
+  ]);
+  assert.equal(result.blocks.find((block) => block.add)?.owner, 'src.ts#outer');
+});
+
+test('view: a deleted line is placed at the next new-side line', () => {
+  const parsed = parseViewPatch([
+    'diff --git a/src.ts b/src.ts',
+    '@@ -1,4 +1,3 @@',
+    ' function target() {',
+    '-  return 1;',
+    '+  return 2;',
+    ' }',
+  ].join('\n'));
+  const deletion = parsed[0].hunks[0].lines.find((line) => line[0] === '-');
+  assert.equal(deletion[2], 2);
+});
+
+test('view: top-level code lines go to one item; test-file lines to one item per file', () => {
+  const parsed = parseViewPatch([
+    'diff --git a/src.ts b/src.ts',
+    '@@ -1,1 +1,2 @@',
+    '+import "./side-effect";',
+    ' export function target() {}',
+    'diff --git a/tests/a.test.ts b/tests/a.test.ts',
+    '@@ -1,1 +1,2 @@',
+    '+test("a", () => {});',
+  ].join('\n'));
+  const result = buildReviewItems({
+    nodes: [], blocks: buildBlocks(parsed, []).blocks, orphan: buildBlocks(parsed, []).orphan,
+    files: [{ file: 'src.ts', test: false }, { file: 'tests/a.test.ts', test: true }],
+  });
+  assert.equal(result.filter((item) => item.rest && !item.test).length, 1);
+  assert.equal(result.filter((item) => item.rest && item.test).length, 1);
+});
+
+test('view: a route item shows its handler code; the handler is not listed twice', () => {
+  const parsed = parseViewPatch([
+    'diff --git a/api.cs b/api.cs',
+    '@@ -1,5 +1,6 @@',
+    '+[HttpGet("x")]',
+    ' public class Api {',
+    '   public void Handle() { return; }',
+    ' }',
+  ].join('\n'));
+  const blocks = buildBlocks(parsed, [
+    { id: 'GET /x', file: 'api.cs', kind: 'Route', start: 1, end: 3, handler: 'api.cs#Api.Handle' },
+    { id: 'api.cs#Api.Handle', file: 'api.cs', kind: 'Method', start: 3, end: 3 },
+  ]);
+  const items = buildReviewItems({
+    nodes: [
+      { id: 'GET /x', file: 'api.cs', kind: 'Route', start: 1, end: 3, handler: 'api.cs#Api.Handle', blocks: blocks.blocks, plan: 'planned', warn: [] },
+      { id: 'api.cs#Api.Handle', file: 'api.cs', kind: 'Method', start: 3, end: 3, blocks: blocks.blocks, plan: 'planned', warn: [] },
+    ],
+    blocks: blocks.blocks, orphan: blocks.orphan, files: [{ file: 'api.cs', test: false }],
+  });
+  assert.equal(items.filter((item) => item.id === 'GET /x').length, 1);
+  assert.equal(items.filter((item) => item.id === 'api.cs#Api.Handle').length, 0);
+  assert.ok(items.find((item) => item.id === 'GET /x').blocks.length > 0);
+});
+
+test('view: planned / planned not done / not planned grouping follows the step delta', () => {
+  const items = buildReviewItems({
+    nodes: [
+      { id: 'a#missing', file: 'a.ts', kind: 'Function', plan: 'planned not done', blocks: [], warn: [] },
+      { id: 'a#done', file: 'a.ts', kind: 'Function', plan: 'planned', blocks: [{ file: 'a.ts', add: 1, del: 0, lines: [] }], warn: [] },
+      { id: 'a#extra', file: 'a.ts', kind: 'Function', plan: 'not planned', blocks: [{ file: 'a.ts', add: 1, del: 0, lines: [] }], warn: [] },
+    ],
+    blocks: [], orphan: [], files: [{ file: 'a.ts', test: false }],
+  });
+  assert.deepEqual(items.map((item) => item.id), ['a#missing', 'a#done', 'a#extra']);
+});
+
+test('view: a symbol named </script><img src=x onerror=1> is escaped in the page', () => {
+  const html = renderViewHtml({
+    planId: 'p', step: { n: 1, title: '</script><img src=x onerror=1>', base: 'abcdefg', baseSource: 'test', head: 'working tree', exit: 0 },
+    steps: [{ n: 1, title: 'x', planned: 0 }], nodes: [{ id: 'x#</script><img src=x onerror=1>', name: '</script><img src=x onerror=1>', kind: 'Function', file: 'x.ts', plan: 'planned', blocks: [], warn: [], callers: [] }],
+    files: [], orphan: [], edges: [], twins: [], flows: { touched: [] }, lineTotal: 0, lineOrphan: 0,
+  });
+  assert.equal(html.includes('</script><img src=x onerror=1>'), false);
+  assert.match(html, /\\u003c\/script>/);
+});
+
+test('view: the page makes no network request', () => {
+  const html = renderViewHtml({ planId: 'p', step: { n: 1, title: 'x', base: 'abcdefg', baseSource: 'test', head: 'working tree', exit: 0 }, steps: [], nodes: [], files: [], orphan: [], edges: [], twins: [], flows: { touched: [] }, lineTotal: 0, lineOrphan: 0 });
+  assert.equal(/https?:\/\//i.test(html), false);
+  assert.equal(html.includes('fetch('), false);
+});
+
+test('view: default out path and the printed line; exit 2 outside a git repo', async () => {
+  const outside = await mkdtemp(join(tmpdir(), 'graph-view-outside-'));
+  try {
+    const failed = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'view', '--root', outside], { encoding: 'utf8', windowsHide: true });
+    assert.equal(failed.status, 2);
+  } finally { await rm(outside, { recursive: true, force: true }); }
+  const f = await graphFixture();
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    await writeFile(join(f.root, 'src.ts'), 'export function target() { return 2; }\n');
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'view', '--plan', 'p', '--step', '1', '--root', f.root], { encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /view: .*view-p-step-1\.html/);
+    assert.equal(existsSync(join(f.root, '.graph', 'out', 'view-p-step-1.html')), true);
+  } finally { await closeFixture(f); }
+});
+
+test('ts: describe/it/test in a test file are TestCase symbols; not in a non-test file', () => {
+  const source = 'describe("suite", () => { it("works", () => test("nested", () => {})); });\n';
+  const testCases = tsSymbols('x.test.ts', source).filter((symbol) => symbol.kind === 'TestCase');
+  assert.deepEqual(testCases.map((symbol) => symbol.name), ['suite', 'suite > works', 'suite > works > nested']);
+  assert.equal(tsSymbols('x.ts', source).some((symbol) => symbol.kind === 'TestCase'), false);
+});
+
+test('check json: callers are complete and unique past 21', async () => {
+  const callers = Array.from({ length: 25 }, (_, index) => `export function caller${index}() { return target(); }`).join('\n');
+  const f = await graphFixture({ source: `export function target() {\n  return 1;\n}\n${callers}\n` });
+  try {
+    await writeFile(join(f.root, 'src.ts'), `export function target() {\n  return 2;\n}\n${callers}\n`);
+    const result = await runCheck({ root: f.root, base: 'HEAD', noIndex: false, writeOutput: false });
+    const target = [...result.surface, ...result.internal].find((node) => node.anchor === 'src.ts#target');
+    const anchors = target.callers.map((caller) => caller.anchor);
+    assert.equal(anchors.length, 25);
+    assert.equal(new Set(anchors).size, 25);
   } finally { await closeFixture(f); }
 });

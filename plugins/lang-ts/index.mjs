@@ -14,6 +14,34 @@ export const extensions = ['.ts', '.tsx', '.js', '.mjs'];
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
 const bodyTokens = (safe, start, end) => tokens(safe.slice(start, end));
 
+function testCaseSymbols(rel, raw, F) {
+  if (!/(^|\/)(?:test|tests|__tests__)\//i.test(rel) && !/\.(?:test|spec)\.[^.]+$/i.test(rel)) return [];
+  const found = [];
+  for (const match of raw.matchAll(/(?:^|[^\w$])(describe|it|test)\s*\(\s*(['"])(.*?)\2/g)) {
+    const open = raw.indexOf('(', match.index);
+    const close = open >= 0 ? F.parenMatch[open] : -1;
+    if (open < 0 || close < 0) continue;
+    const startLine = lineAt(raw, match.index + match[0].lastIndexOf(match[1]));
+    const endLine = lineAt(raw, close);
+    const parent = found
+      .filter((item) => item.startOffset < match.index && item.endOffset >= close)
+      .sort((a, b) => b.startOffset - a.startOffset)[0];
+    const name = parent ? `${parent.name} > ${match[3]}` : match[3];
+    found.push({
+      name,
+      kind: 'TestCase',
+      filePath: rel,
+      startLine,
+      endLine,
+      lines: endLine - startLine + 1,
+      startOffset: match.index,
+      endOffset: close,
+      bodyTokens: [],
+    });
+  }
+  return found.map(({ startOffset, endOffset, ...symbol }) => symbol);
+}
+
 function lineAt(raw, offset) {
   let line = 1;
   for (let i = 0; i < offset; i++) if (raw[i] === '\n') line++;
@@ -40,7 +68,7 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
   const safe = sanitizeFn(raw, 'ts');
   const idx = indexTs(rel, raw);
   const lines = raw.split('\n');
-  const result = typeSymbols(rel, raw, safe);
+  const result = [...typeSymbols(rel, raw, safe), ...testCaseSymbols(rel, raw, idx.F)];
   for (const fn of idx.functions) {
     const escapedName = fn.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const declaration = new RegExp(`(?:^|\\n)\\s*(?:export\\s+(?:default\\s+)?)?(?:async\\s+)?(?:function\\s+${escapedName}\\b|const\\s+${escapedName}\\s*=)`).exec(raw);

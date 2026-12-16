@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pg view step review</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#dff1f7);--card:light-dark(#fff,#0b3242);--line:light-dark(#b7d6e1,#1f4b5d);--mut:light-dark(#46636f,#93b6c3);--pink:#ff2e7e;--pinkbg:light-dark(#ffe1ec,#4b1530);--add:light-dark(#dcf5e4,#0f3b2b);--del:light-dark(#ffe3ea,#46182a);--sel:light-dark(#c3e6f2,#13465a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:500;margin:0}
+button,input{font:inherit;color:inherit}
+code,pre,.mono{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace}
+.band{padding:18px max(3vw,16px)}
+header{border-bottom:1px solid var(--line)}
+.crumb{display:flex;flex-wrap:wrap;gap:8px;align-items:center;color:var(--mut);font-size:14px}
+.crumb b{color:var(--ink);font-weight:600}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tab{border:1px solid var(--line);background:none;border-radius:999px;padding:4px 12px;font-size:13px;cursor:pointer}
+.tab[aria-current]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.tab:disabled{opacity:.45;cursor:default}
+h1{font-size:clamp(24px,3.2vw,38px);line-height:1.1;margin:10px 0 6px;max-width:44ch}
+.meta{display:flex;flex-wrap:wrap;gap:6px 18px;color:var(--mut);font-size:14px}
+.meta .bad{color:var(--pink);font-weight:600}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:16px}
+.fig{background:var(--card);border-radius:10px;padding:10px 14px;border:0;text-align:left;cursor:pointer}
+.fig:hover{outline:2px solid var(--line)}
+.fig .n{font:600 28px/1.1 "Space Grotesk",sans-serif}
+.fig .l{font-size:13px;color:var(--mut)}
+.fig.hot .n{color:var(--pink)}
+.fig .bar{height:5px;background:var(--line);border-radius:3px;margin-top:6px;overflow:hidden}
+.fig .bar i{display:block;height:100%;background:var(--ink)}
+#mapwrap{position:relative;background:var(--card);border-radius:12px;margin-top:16px;overflow:hidden}
+#mapwrap .cap{position:absolute;left:14px;top:10px;font-size:13px;color:var(--mut);pointer-events:none}
+svg#map{display:block;width:100%}
+svg#map .f rect{fill:var(--bg);stroke:var(--line)}
+svg#map .f{cursor:pointer}
+svg#map .f text{fill:var(--ink);font:12px Inter,sans-serif}
+svg#map .f text.s{fill:var(--mut);font-size:11px}
+svg#map .f.on rect{stroke:var(--ink);stroke-width:2}
+svg#map .f.dim{opacity:.35}
+svg#map path.e{fill:none;stroke:var(--mut);stroke-opacity:.45}
+svg#map path.e.on{stroke:var(--pink);stroke-opacity:1;stroke-width:2}
+svg#map circle.p{fill:var(--ink)}svg#map circle.u{fill:var(--card);stroke:var(--pink);stroke-width:1.6}svg#map circle.w{fill:var(--pink)}
+svg#map .lane{fill:var(--mut);font:12px Inter,sans-serif}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--mut);padding:8px 14px;border-top:1px solid var(--line)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:-1px;margin-right:5px;background:var(--ink)}
+.dot.u{background:none;border:1.6px solid var(--pink)}.dot.w{background:var(--pink)}
+main{display:grid;grid-template-columns:minmax(280px,380px) minmax(0,1fr);gap:0;border-top:1px solid var(--line)}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}#list{max-height:none;position:static;border-right:0}}
+#list{border-right:1px solid var(--line);max-height:100vh;overflow:auto;position:sticky;top:0}
+.tools{position:sticky;top:0;background:var(--bg);padding:10px 12px;border-bottom:1px solid var(--line);z-index:1}
+.prog{display:flex;justify-content:space-between;font-size:13px;color:var(--mut)}
+.prog .bar{height:4px;background:var(--line);border-radius:2px;margin:4px 0 8px;overflow:hidden}.prog .bar i{display:block;height:100%;background:var(--pink)}
+#q{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:16px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip{border:1px solid var(--line);background:none;border-radius:999px;padding:3px 10px;font-size:13px;cursor:pointer;min-height:30px}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.grp{padding:12px 12px 4px;font:600 13px Inter,sans-serif;color:var(--mut);display:flex;justify-content:space-between}
+.row{display:grid;grid-template-columns:22px 16px minmax(0,1fr) auto;gap:6px;align-items:center;padding:6px 12px;cursor:pointer;border-left:3px solid transparent}
+.row:hover{background:var(--card)}
+.row.sel{background:var(--sel);border-left-color:var(--ink)}
+.row .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+.row .nm small{color:var(--mut);margin-left:6px}
+.row .ch{font:600 13px "JetBrains Mono",monospace;text-align:center}
+.row .ch.added{color:#16824a}.row .ch.removed{color:var(--pink)}
+.row .st{font-size:12px;color:var(--mut);white-space:nowrap}
+.row .w{color:var(--pink);font-weight:700}
+.row.done .nm{color:var(--mut);text-decoration:line-through;text-decoration-color:var(--line)}
+.row input{width:16px;height:16px;margin:0;accent-color:var(--ink)}
+#detail{padding:18px max(2.5vw,16px) 80px}
+.dh{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:flex-start}
+.dh h2{font-size:clamp(20px,2.4vw,28px);line-height:1.15;overflow-wrap:anywhere}
+.where{color:var(--mut);font-size:13px;margin-top:4px;overflow-wrap:anywhere}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.tag{font-size:12px;padding:2px 8px;border-radius:999px;background:var(--card);border:1px solid var(--line)}
+.tag.u{border-color:var(--pink);color:var(--pink)}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.btn{border:1px solid var(--ink);background:none;border-radius:8px;padding:8px 14px;cursor:pointer;min-height:40px}
+.btn.pri{background:var(--ink);color:var(--bg)}
+.btn kbd{font-size:11px;opacity:.7;margin-left:6px}
+.warn{background:var(--pinkbg);border-left:4px solid var(--pink);padding:10px 14px;border-radius:6px;margin-top:14px}
+.sect{margin-top:20px}
+.sect h3{font-size:16px;margin-bottom:6px}
+.sect h3 small{color:var(--mut);font:400 13px Inter,sans-serif;margin-left:6px}
+.links{display:flex;flex-wrap:wrap;gap:6px}
+.lk{font-size:13px;padding:3px 9px;border-radius:6px;background:var(--card);border:1px solid var(--line);cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lk.ch{border-color:var(--ink);font-weight:500}
+.lk.t{color:var(--mut)}
+.lk[disabled]{cursor:default}
+.code{background:var(--card);border-radius:8px;margin-top:10px;overflow-x:auto;border:1px solid var(--line)}
+.code .fh{font-size:12px;color:var(--mut);padding:6px 10px;border-bottom:1px solid var(--line)}
+.code table{border-collapse:collapse;width:100%;font:12.5px/1.55 "JetBrains Mono",monospace}
+.code td{padding:0 8px;white-space:pre;vertical-align:top}
+.code td.ln{color:var(--mut);text-align:right;width:1%;user-select:none;opacity:.8}
+.code tr.a td{background:var(--add)}.code tr.d td{background:var(--del)}
+.code tr.gap td{color:var(--mut);background:var(--bg);font-size:11px}
+.note{color:var(--mut);font-size:13px}
+.proto{background:var(--ink);color:var(--bg);font-size:13px;padding:6px max(3vw,16px)}
+@media (prefers-reduced-motion:no-preference){.row,.fig{transition:background .12s}}
+</style>
+</head>
+<body>
+<div class="proto">Review one planned step. Ticks are kept in this browser only.</div>
+<header class="band">
+  <div class="crumb"><b id="plan"></b><span>plan</span><span>·</span><div class="tabs" id="tabs"></div></div>
+  <h1 id="title"></h1>
+  <div class="meta" id="meta"></div>
+  <div class="figs" id="figs"></div>
+  <div id="mapwrap"><div class="cap">Changed files, left calls right. Click a file to filter the list.</div><svg id="map" role="img" aria-label="Map of changed files and the calls between them"></svg>
+    <div class="legend"><span><i class="dot"></i>planned symbol</span><span><i class="dot u"></i>not planned</span><span><i class="dot w"></i>has a warning</span><span>dashed line: test calls</span></div></div>
+</header>
+<main>
+  <aside id="list">
+    <div class="tools">
+      <div class="prog"><span id="progt"></span><span>j / k next · r reviewed</span></div>
+      <div class="prog"><div class="bar" style="flex:1"><i id="progb"></i></div></div>
+      <input id="q" type="search" placeholder="Filter by name or file" autocomplete="off">
+      <div class="chips" id="chips"></div>
+    </div>
+    <div id="rows"></div>
+  </aside>
+  <section id="detail" aria-live="polite"></section>
+</main>
+<script type="application/json" id="data">/*DATA*/null</script>
+<script>
+{
+const D = JSON.parse(document.getElementById('data').textContent)
+const $ = id => document.getElementById(id)
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+const short = id => { const s = id.includes('#') ? id.split('#').pop() : id; return s }
+const base = f => (f || '').split('/').pop()
+const KEY = 'pgview:' + D.planId + ':' + D.step.n + ':' + D.step.head
+let done = {}
+try { done = JSON.parse(localStorage.getItem(KEY) || '{}') } catch (e) { done = {} }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(done)) } catch (e) {} }
+
+// review items: changed nodes that own code, plus one item per file for changes outside any symbol
+const byId = new Map(D.nodes.map(n => [n.id, n]))
+const items = D.nodes.filter(n => n.kind === 'Route' || n.blocks.length || n.plan === 'planned not done' || n.warn.length || (n.plan === 'planned' && !n.nestedIn))
+const orphanByFile = {}
+for (const b of D.orphan) (orphanByFile[b.file] ||= []).push(b)
+const restCode = []
+for (const [f, bl] of Object.entries(orphanByFile)) if (!D.files.find(x => x.file === f)?.test) restCode.push(...bl)
+if (restCode.length) items.push({ id: 'rest:code', name: 'Imports and other top-level lines', kind: 'Lines', file: null, change: 'modified', plan: 'outside', test: false, blocks: restCode, callers: [], warn: [], members: [], other: true, rest: true })
+for (const [f, bl] of Object.entries(orphanByFile)) if (D.files.find(x => x.file === f)?.test) { const t = D.files.find(x => x.file === f)?.test; items.push({ id: 'file:' + f, name: base(f), kind: t ? 'Test cases' : 'File', file: f, change: 'modified', plan: t ? 'not planned' : 'outside', test: !!t, blocks: bl, callers: [], warn: [], members: [], other: !t, rest: true }) }
+const covered = new Set(items.map(i => i.id))
+for (const n of D.nodes) if (!covered.has(n.id) && n.members?.some(m => covered.has(m))) {} // classes whose code is all in members stay out of the list
+const group = i => i.plan === 'planned not done' ? 0 : i.plan === 'planned' ? 1 : i.other ? 4 : i.test ? 3 : 2
+const GROUPS = ['Planned, not done', 'Planned', 'Not planned: code', 'Not planned: tests', 'Changes outside any symbol']
+items.sort((a, b) => group(a) - group(b) || (group(a) === 1 ? a.planOrder - b.planOrder : (a.file || '').localeCompare(b.file || '') || (a.start || 0) - (b.start || 0)))
+const lines = i => i.blocks.reduce((s, b) => [s[0] + b.add, s[1] + b.del], [0, 0])
+const label = i => i.kind === 'Route' ? i.id : i.rest && i.test ? 'test cases' : i.name
+
+let sel = items[0]?.id, filter = 'all', fileF = null, q = ''
+
+// ---- header
+$('plan').textContent = D.planId
+$('tabs').innerHTML = D.steps.map(s => `<button class="tab" ${s.n === D.step.n ? 'aria-current="step"' : 'disabled title="The prototype carries step 4 only"'}>Step ${s.n}</button>`).join('')
+$('title').textContent = D.step.title
+const add = D.files.reduce((s, f) => s + f.add, 0), del = D.files.reduce((s, f) => s + f.del, 0)
+const planned = D.nodes.filter(n => n.plan !== 'not planned').length, notDone = D.nodes.filter(n => n.plan === 'planned not done').length
+const extra = D.nodes.filter(n => n.plan === 'not planned' && !n.nestedIn), extraT = extra.filter(n => n.test).length
+const warns = D.nodes.reduce((s, n) => s + n.warn.length, 0)
+$('meta').innerHTML = [
+  `base <span class="mono">${esc(D.step.base.slice(0, 7))}</span> (${esc(D.step.baseSource)}) to <span class="mono">${esc(D.step.head)}</span>`,
+  `${D.files.length} files, +${add} −${del}`,
+  D.step.exit === 0 ? 'check clean' : D.step.exit === 1 ? '<span class="bad">check: warnings</span>' : '<span class="bad">check: violations</span>',
+].join('<span>·</span>')
+const codeLines = D.files.filter(f => !f.test).reduce((s, f) => s + f.add + f.del, 0), codeOrph = D.orphan.filter(b => !D.files.find(f => f.file === b.file)?.test).reduce((s, b) => s + b.add + b.del, 0)
+  const pct = Math.round(100 * (codeLines - codeOrph) / Math.max(1, codeLines))
+const figs = [
+  { n: `${planned - notDone}/${planned}`, l: 'planned changes done', bar: (planned - notDone) / Math.max(1, planned), f: 'planned', hot: notDone > 0 },
+  { n: extra.length, l: `not planned (${extra.length - extraT} code, ${extraT} tests)`, f: 'extra', hot: extra.length - extraT > 0 },
+  { n: warns, l: 'warnings to look at', f: 'warn', hot: warns > 0 },
+  { n: D.twins.length, l: 'twins out of sync', f: 'all', hot: D.twins.length > 0 },
+  { n: D.flows.touched.length, l: 'flows touched', f: 'all' },
+  { n: pct + '%', l: 'of changed code lines sit in a symbol', f: 'other' },
+]
+$('figs').innerHTML = figs.map((x, i) => `<button class="fig ${x.hot ? 'hot' : ''}" data-f="${x.f}"><div class="n">${esc(x.n)}</div><div class="l">${esc(x.l)}</div>${x.bar != null ? `<div class="bar"><i style="width:${Math.round(x.bar * 100)}%"></i></div>` : ''}</button>`).join('')
+$('figs').onclick = e => { const b = e.target.closest('.fig'); if (b) { filter = b.dataset.f; fileF = null; renderList(); $('list').scrollIntoView({ block: 'nearest' }) } }
+
+// ---- map: one box per changed file (plus routes), layered by calls among changed symbols
+const fileKey = n => n.kind === 'Route' ? n.id : n.file
+const fnodes = new Map()
+for (const n of D.nodes) { const k = fileKey(n); if (!k) continue; if (!fnodes.has(k)) fnodes.set(k, { k, route: n.kind === 'Route', test: n.kind !== 'Route' && n.test, syms: [] }); fnodes.get(k).syms.push(n) }
+for (const f of D.files) if (!fnodes.has(f.file)) fnodes.set(f.file, { k: f.file, test: f.test, syms: [] })
+const fe = new Map()
+for (const e of D.edges) { const a = fileKey(byId.get(e.from)), b = fileKey(byId.get(e.to)); if (a && b && a !== b) fe.set(a + '>' + b, { a, b }) }
+const fileStat = new Map(D.files.map(f => [f.file, f]))
+const layer = new Map([...fnodes.keys()].map(k => [k, 0]))
+const prodEdges = [...fe.values()].filter(e => !fnodes.get(e.a).test && !fnodes.get(e.b).test)
+for (let it = 0; it < 30; it++) { let ch = false; for (const e of prodEdges) { const v = layer.get(e.a) + 1; if (v > layer.get(e.b) && v < 8) { layer.set(e.b, v); ch = true } } if (!ch) break }
+function drawMap() {
+  const svg = $('map'), W = svg.clientWidth || 800
+  const prod = [...fnodes.values()].filter(f => !f.test), tests = [...fnodes.values()].filter(f => f.test)
+  const L = Math.max(...prod.map(f => layer.get(f.k))) + 1
+  const colW = Math.max(150, Math.min(250, (W - 40) / L - 16)), bw = colW, bh = 40, gap = 10
+  const cols = [...Array(L)].map(() => [])
+  for (const f of prod) cols[layer.get(f.k)].push(f)
+  for (const c of cols) c.sort((a, b) => (a.route ? 0 : 1) - (b.route ? 0 : 1) || a.k.localeCompare(b.k))
+  const scale = Math.min(1, (W - 40) / (L * (bw + 16)))
+  const pos = new Map()
+  const top = 36
+  cols.forEach((c, i) => c.forEach((f, j) => pos.set(f.k, { x: 20 + i * (bw + 16) * scale, y: top + j * (bh + gap), w: bw * scale })))
+  const prodH = top + Math.max(...cols.map(c => c.length)) * (bh + gap) + 10
+  const tw = Math.max(W < 600 ? 110 : 150, Math.min(220, bw * scale)), per = Math.max(1, Math.floor((W - 40) / (tw + 10)))
+  tests.sort((a, b) => a.k.localeCompare(b.k)).forEach((f, j) => pos.set(f.k, { x: 20 + (j % per) * (tw + 10), y: prodH + 26 + Math.floor(j / per) * (bh + gap), w: tw }))
+  const H = prodH + 26 + Math.ceil(tests.length / per) * (bh + gap) + 6
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('height', H)
+  const selF = sel && (byId.get(sel) ? fileKey(byId.get(sel)) : sel.replace(/^file:/, ''))
+  const ed = [...fe.values()].map(e => {
+    const p = pos.get(e.a), q2 = pos.get(e.b); if (!p || !q2) return ''
+    const t = fnodes.get(e.a).test, x1 = t ? p.x + p.w / 2 : p.x + p.w, y1 = t ? p.y : p.y + bh / 2, x2 = t ? q2.x + q2.w / 2 : q2.x, y2 = t ? q2.y + bh : q2.y + bh / 2
+    const on = selF && (e.a === selF || e.b === selF)
+    if (t && !on) return ''
+    const d = t ? `M${x1},${y1} C${x1},${y1 - 40} ${x2},${y2 + 40} ${x2},${y2}` : `M${x1},${y1} C${x1 + 40},${y1} ${x2 - 40},${y2} ${x2},${y2}`
+    return `<path class="e ${on ? 'on' : ''}" d="${d}" ${t ? 'stroke-dasharray="4 3"' : ''}/>`
+  }).join('')
+  const box = f => {
+    const p = pos.get(f.k), st = fileStat.get(f.k)
+    const nm = f.route ? f.k : base(f.k)
+    const max = Math.floor((p.w - 16) / 6.6)
+    const t = nm.length > max ? nm.slice(0, max - 1) + '…' : nm
+    const dots = f.syms.filter(s => !s.nestedIn && (s.kind !== 'Class' || !s.members.length)).slice(0, Math.floor((p.w - 70) / 9)).map((s, i) => `<circle class="${s.warn.length ? 'w' : s.plan === 'not planned' ? 'u' : 'p'}" cx="${p.x + 10 + i * 9}" cy="${p.y + 29}" r="3.4"/>`).join('')
+    const dim = fileF && fileF !== f.k
+    return `<g class="f ${selF === f.k ? 'on' : ''} ${dim ? 'dim' : ''}" data-k="${esc(f.k)}"><title>${esc(f.k)}</title><rect x="${p.x}" y="${p.y}" width="${p.w}" height="${bh}" rx="7"/><text x="${p.x + 8}" y="${p.y + 16}">${esc(t)}</text>${dots}${st ? `<text class="s" x="${p.x + p.w - 8}" y="${p.y + 33}" text-anchor="end">+${st.add} −${st.del}</text>` : ''}</g>`
+  }
+  svg.innerHTML = ed + [...fnodes.values()].map(box).join('') + `<text class="lane" x="20" y="${prodH + 16}">Tests (${tests.length} files)</text>`
+}
+$('map').addEventListener('click', e => { const g = e.target.closest('.f'); if (!g) return; fileF = fileF === g.dataset.k ? null : g.dataset.k; filter = 'all'; renderList(); const first = visible()[0]; if (first) select(first.id); drawMap() })
+const ro = new ResizeObserver(drawMap); ro.observe($('map'))
+
+// ---- list
+const CH = [['all', 'All'], ['todo', 'To review'], ['warn', 'Warnings'], ['extra', 'Not planned'], ['planned', 'Planned']]
+function visible() {
+  return items.filter(i => {
+    if (fileF && fileKey(i) !== fileF && i.file !== fileF) return false
+    if (q && !(i.id + ' ' + (i.file || '')).toLowerCase().includes(q)) return false
+    if (filter === 'todo') return !done[i.id]
+    if (filter === 'warn') return i.warn.length > 0
+    if (filter === 'extra') return i.plan === 'not planned'
+    if (filter === 'planned') return i.plan !== 'not planned' && !i.other
+    if (filter === 'other') return !!i.other
+    return true
+  })
+}
+function renderList() {
+  $('chips').innerHTML = CH.map(([k, l]) => `<button class="chip" data-c="${k}" aria-pressed="${filter === k}">${l}</button>`).join('') + (fileF ? `<button class="chip" data-c="nofile" aria-pressed="true">${esc(base(fileF))} ×</button>` : '')
+  const v = visible()
+  let html = '', g = -1
+  for (const i of v) {
+    const gi = group(i)
+    if (gi !== g) { g = gi; html += `<div class="grp"><span>${GROUPS[gi]}</span><span>${v.filter(x => group(x) === gi).length}</span></div>` }
+    const [a, d] = lines(i)
+    const glyph = i.change === 'added' || i.change === 'add' ? '+' : i.change === 'removed' || i.change === 'remove' ? '−' : '~'
+    html += `<div class="row ${sel === i.id ? 'sel' : ''} ${done[i.id] ? 'done' : ''}" data-id="${esc(i.id)}"><input type="checkbox" aria-label="Reviewed" ${done[i.id] ? 'checked' : ''}><span class="ch ${esc(i.change)}">${glyph}</span><span class="nm">${esc(label(i))}<small>${esc(i.kind === 'Route' ? 'route' : base(i.file))}</small></span><span class="st">${i.warn.length ? '<span class="w">! </span>' : ''}${a || d ? `+${a} −${d}` : ''}</span></div>`
+  }
+  $('rows').innerHTML = html || '<p class="note" style="padding:12px">Nothing matches.</p>'
+  const n = items.filter(i => done[i.id]).length
+  $('progt').textContent = `${n} of ${items.length} reviewed`
+  $('progb').style.width = Math.round(100 * n / Math.max(1, items.length)) + '%'
+}
+$('chips').onclick = e => { const b = e.target.closest('.chip'); if (!b) return; if (b.dataset.c === 'nofile') fileF = null; else filter = b.dataset.c; renderList(); drawMap() }
+$('q').oninput = e => { q = e.target.value.trim().toLowerCase(); renderList() }
+$('rows').onclick = e => {
+  const r = e.target.closest('.row'); if (!r) return
+  if (e.target.matches('input')) { toggle(r.dataset.id); return }
+  select(r.dataset.id)
+}
+function toggle(id) { if (done[id]) delete done[id]; else done[id] = Date.now(); save(); renderList(); renderDetail() }
+
+// ---- detail
+function codeHtml(bl) {
+  const byFile = {}
+  for (const b of bl) (byFile[b.file] ||= []).push(b)
+  return Object.entries(byFile).map(([f, bs]) => {
+    bs.sort((x, y) => x.at - y.at)
+    let rows = ''
+    bs.forEach((b, i) => {
+      if (i) rows += '<tr class="gap"><td class="ln"></td><td class="ln"></td><td>⋯</td></tr>'
+      for (const [t, o, n, s] of b.lines) rows += `<tr class="${t === '+' ? 'a' : t === '-' ? 'd' : ''}"><td class="ln">${o ?? ''}</td><td class="ln">${n ?? ''}</td><td>${t === ' ' ? ' ' : esc(t)} ${esc(s)}</td></tr>`
+    })
+    return `<div class="code"><div class="fh">${esc(f)}</div><table>${rows}</table></div>`
+  }).join('')
+}
+function linkBtn(id, cls) {
+  const n = byId.get(id), inList = items.some(i => i.id === id)
+  return `<button class="lk ${cls || ''} ${n ? 'ch' : ''}" data-go="${esc(id)}" ${inList ? '' : 'disabled'} title="${esc(id)}">${esc(short(id))}${n ? ' · changed' : ''}</button>`
+}
+function renderDetail() {
+  const i = items.find(x => x.id === sel)
+  if (!i) { $('detail').innerHTML = '<p class="note">Pick an item on the left.</p>'; return }
+  const node = byId.get(i.id)
+  const route = node?.route ? byId.get(node.route) : null
+  const own = i.kind === 'Route' && node.handler ? byId.get(node.handler) : null
+  const blocks = own ? own.blocks : i.blocks
+  const callers = (own || i).callers || []
+  const prodC = callers.filter(c => !c.test), testC = callers.filter(c => c.test)
+  const calls = D.edges.filter(e => e.from === i.id || (own && e.from === own.id)).map(e => e.to)
+  const calledBy = D.edges.filter(e => e.to === i.id).map(e => e.from)
+  const [a, d] = blocks.reduce((s, b) => [s[0] + b.add, s[1] + b.del], [0, 0])
+  const planTxt = i.plan === 'planned' ? 'planned' : i.plan === 'planned not done' ? 'planned, not done' : i.other ? 'outside any symbol' : 'not planned'
+  $('detail').innerHTML = `
+  <div class="dh"><div><h2>${esc(i.kind === 'Route' ? i.id : i.rest ? (i.test ? 'Test cases in ' + i.name : i.name) : short(i.id))}</h2>
+    <div class="where">${i.kind === 'Route' ? 'handled by ' + esc(node.handler || '') : esc(i.file || '') + (i.start ? ` lines ${i.start}–${i.end}` : '')}</div>
+    <div class="tags"><span class="tag ${i.plan === 'planned' ? '' : 'u'}">${planTxt}</span><span class="tag">${esc(i.change)}</span><span class="tag">${esc(i.kind)}</span>${i.surface ? '<span class="tag">surface</span>' : ''}${i.test ? '<span class="tag">test</span>' : ''}<span class="tag">+${a} −${d}</span></div></div>
+    <div class="btns"><button class="btn" id="prev">Previous<kbd>k</kbd></button><button class="btn pri" id="rev">${done[i.id] ? 'Reviewed ✓' : 'Mark reviewed'}<kbd>r</kbd></button><button class="btn" id="next">Next<kbd>j</kbd></button></div></div>
+  ${i.plan === 'not planned' ? `<div class="warn">Not in the plan for this step. Decide: part of the step (update the plan), or out of scope (move it out).</div>` : ''}
+  ${i.plan === 'planned not done' ? `<div class="warn">The plan says this step ${esc(i.change)}s it, but the code does not show it.</div>` : ''}
+  ${i.warn.map(w => `<div class="warn">${esc(w.text)}</div>`).join('')}
+  ${route ? `<div class="sect"><h3>Route</h3><div class="links">${linkBtn(route.id)}</div></div>` : ''}
+  ${i.members?.length ? `<div class="sect"><h3>Changed members<small>${i.members.length}</small></h3><div class="links">${i.members.map(m => linkBtn(m)).join('')}</div></div>` : ''}
+  ${callers.length || calledBy.length ? `<div class="sect"><h3>Called by<small>${prodC.length} in code, ${testC.length} in tests</small></h3><div class="links">${prodC.map(c => linkBtn(c.id)).join('')}${testC.slice(0, 12).map(c => linkBtn(c.id, 't')).join('')}${testC.length > 12 ? `<span class="note">and ${testC.length - 12} more tests</span>` : ''}</div></div>` : ''}
+  ${calls.length ? `<div class="sect"><h3>Calls, changed in this step<small>${calls.length}</small></h3><div class="links">${calls.map(c => linkBtn(c)).join('')}</div></div>` : ''}
+  <div class="sect"><h3>Code<small>${blocks.length ? blocks.length + ' change blocks' : 'no lines of its own; see the members or the handler'}</small></h3>${codeHtml(blocks)}</div>`
+  $('rev').onclick = () => { if (!done[i.id]) { done[i.id] = Date.now(); save(); move(1) } else toggle(i.id) }
+  $('next').onclick = () => move(1); $('prev').onclick = () => move(-1)
+}
+$('detail').addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b && !b.disabled) { fileF = null; filter = 'all'; select(b.dataset.go) } })
+function select(id) { sel = id; renderList(); renderDetail(); drawMap(); document.querySelector('.row.sel')?.scrollIntoView({ block: 'nearest' }); if (innerWidth <= 900) $('detail').scrollIntoView({ block: 'start' }) }
+function move(dx) { const v = visible(); const k = v.findIndex(x => x.id === sel); const n = v[Math.max(0, Math.min(v.length - 1, k + dx))]; if (n) select(n.id) }
+addEventListener('keydown', e => {
+  if (e.target.matches('input[type=search]')) return
+  if (e.key === 'j') move(1); else if (e.key === 'k') move(-1)
+  else if (e.key === 'r' && sel) { if (!done[sel]) { done[sel] = Date.now(); save(); move(1) } else toggle(sel) }
+  else if (e.key === '/') { e.preventDefault(); $('q').focus() }
+})
+renderList(); renderDetail()
+}
+</script>
+</body>
+</html>

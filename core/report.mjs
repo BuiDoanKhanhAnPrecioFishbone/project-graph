@@ -6,7 +6,10 @@ export function renderSummary(result, maxLines = 30) {
   const counts = result.counts ?? { added: 0, modified: 0 };
   const active = result.planActive ? ` · plan ${result.planId} step ${result.planStep} (active)` : '';
   const baseSource = result.baseSource ? ` (${result.baseSource})` : '';
-  const lines = [`check · base ${String(result.base).slice(0, 7)}${baseSource} · engine ${result.engine ?? 'gitnexus'} · ${surface.length} surface changed (${counts.added} added, ${counts.modified} modified) · ${internal.length} internal${index}${active} · ${result.durationSeconds ?? 0} s`];
+  const phases = result.phaseSeconds
+    ? ` · phases index ${result.phaseSeconds.index} s, engine ${result.phaseSeconds.engine} s, plugins ${result.phaseSeconds.plugins} s`
+    : '';
+  const lines = [`check · base ${String(result.base).slice(0, 7)}${baseSource} · engine ${result.engine ?? 'gitnexus'} · ${surface.length} surface changed (${counts.added} added, ${counts.modified} modified) · ${internal.length} internal${index}${active}${phases} · ${result.durationSeconds ?? 0} s`];
   const planned = result.planActual ?? [];
   const missing = result.planMissing ?? [];
   const nodes = planned.length || missing.length
