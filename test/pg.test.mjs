@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -29,6 +30,8 @@ import { planMain } from '../core/plan-cli.mjs';
 import { baseFor } from '../core/base.mjs';
 
 const PRODUCT_ROOT = fileURLToPath(new URL('..', import.meta.url));
+const FAKE_ROOT = mkdtempSync(join(tmpdir(), 'graph-fake-root-'));
+test.after(() => rmSync(FAKE_ROOT, { recursive: true, force: true }));
 
 test('git-diff parses added and deleted line ranges', () => {
   const diff = [
@@ -47,6 +50,40 @@ test('git-diff parses added and deleted line ranges', () => {
   assert.deepEqual(parsed.files.get('a.ts').added, [[2, 2]]);
   assert.deepEqual(parsed.files.get('b.ts').added, [[5, 5]]);
   assert.deepEqual(parsed.files.get('c.ts').deleted, [[8, 8]]);
+});
+
+test('capture: a 50-node record is compact and stays under 50 KB', async () => {
+  const initial = Array.from({ length: 50 }, (_, index) => `export function Fn${index}() { return 0; }`).join('\n') + '\n';
+  const changed = Array.from({ length: 50 }, (_, index) => `export function Fn${index}() { return 1; }`).join('\n') + '\n';
+  const f = await graphFixture({ source: initial });
+  try {
+    await planFixture(f, {
+      delta: {
+        add: [], modify: Array.from({ length: 50 }, (_, index) => `src.ts#Fn${index}`), remove: [],
+      },
+    });
+    await writeFile(join(f.root, 'src.ts'), changed);
+    await captureStep(f.root, 'p', 1, 'HEAD', 'fixture', null);
+    const path = join(f.root, '.graph', 'plans', 'p', 'steps', '1.json');
+    const text = await readFile(path, 'utf8');
+    const record = JSON.parse(text);
+    assert.ok(Buffer.byteLength(text) < 50 * 1024);
+    assert.equal(JSON.stringify(record).includes('bodyTokens'), false);
+  } finally { await closeFixture(f); }
+});
+
+test('check: step output is written under .graph/out, not the plan directory', async () => {
+  const f = await graphFixture({ source: 'export function target() { return 1; }\n' });
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    await writeFile(join(f.root, 'src.ts'), 'export function target() { return 2; }\n');
+    const result = await runCheck({
+      root: f.root, base: 'HEAD', planId: 'p', step: 1, noIndex: false,
+    });
+    assert.ok([0, 1].includes(result.exitCode));
+    assert.equal(existsSync(join(f.root, '.graph', 'out', 'step-1.check.json')), true);
+    assert.equal(existsSync(join(f.root, '.graph', 'plans', 'p', 'step-1.check.json')), false);
+  } finally { await closeFixture(f); }
 });
 
 test('untracked file counts as fully added', () => {
@@ -116,6 +153,8 @@ test('page.tsx is one Page node; test file symbols are not surface', () => {
 });
 
 const fakeContext = (overrides = {}) => ({
+  root: FAKE_ROOT,
+  base: 'HEAD',
   diff: { files: new Map(), changedFiles: [], removedFiles: [] },
   symbols: [],
   source: new Map(),
@@ -1472,7 +1511,14 @@ test('plan new: writes a skeleton and refuses to overwrite', async () => {
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-async function graphFixture({ source = 'export function target() { return 1; }\n', testSource = '', twins = null, plugins = null } = {}) {
+async function graphFixture({
+  source = 'export function target() { return 1; }\n',
+  fileName = 'src.ts',
+  testSource = '',
+  extraFiles = {},
+  twins = null,
+  plugins = null,
+} = {}) {
   const root = await mkdtemp(join(tmpdir(), 'graph-full-loop-'));
   await mkdir(join(root, '.graph', 'plans'), { recursive: true });
   await writeFile(join(root, '.graph', 'graph.json'), JSON.stringify({
@@ -1480,10 +1526,14 @@ async function graphFixture({ source = 'export function target() { return 1; }\n
     testGlobs: ['**/tests/**', '**/*.test.*', '**/test/**'], pageGlobs: [],
     ...(plugins ? { plugins } : {}),
   }));
-  await writeFile(join(root, 'src.ts'), source);
+  await writeFile(join(root, fileName), source);
   if (testSource) {
     await mkdir(join(root, 'tests'), { recursive: true });
     await writeFile(join(root, 'tests', 'src.test.ts'), testSource);
+  }
+  for (const [file, contents] of Object.entries(extraFiles)) {
+    await mkdir(join(root, file, '..'), { recursive: true });
+    await writeFile(join(root, file), contents);
   }
   if (twins) await writeFile(join(root, '.graph', 'twins.json'), JSON.stringify(twins));
   const init = (args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
@@ -1605,18 +1655,20 @@ test('plan impact: production callers are retained ahead of the caller cap', asy
   const f = await graphFixture({
     source: [
       'export function target() { return 1; }',
-      'export function prod() { return target(); }',
       '',
     ].join('\n'),
-    testSource: Array.from({ length: 6 }, (_, index) =>
+    testSource: Array.from({ length: 8 }, (_, index) =>
       `import { target } from "../src.ts";\ntest("x${index}", () => target());`).join('\n'),
+    extraFiles: {
+      'z-prod.ts': 'import { target } from "./src.ts";\nexport function prod() { return target(); }\n',
+    },
   });
   try {
     await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
     await planMain(['impact', 'p', '--root', f.root]);
     const record = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
     const callers = record.callers['src.ts#target'].anchors.map((item) => item.anchor);
-    assert.ok(callers.includes('src.ts#prod'));
+    assert.ok(callers.includes('z-prod.ts#prod'));
   } finally { await closeFixture(f); }
 });
 
@@ -1681,6 +1733,23 @@ test('plan impact: similar names are listed for an add anchor; a test file is ne
     await planMain(['impact', 'p', '--root', f.root]);
     const record = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
     assert.ok(record.similar.every((item) => !item.similar.includes('/tests/')));
+  } finally { await closeFixture(f); }
+});
+
+test('capture: route prediction matches a planned {id:guid} route to code {id}', async () => {
+  const f = await graphFixture({
+    fileName: 'src.cs',
+    source: '[Route("src/items")]\npublic class ItemsController { [HttpGet("{id}")] public string Get(string id) { return id; } }\n',
+  });
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['GET /src/items/{id:guid}'], remove: [] } });
+    await writeFile(join(f.root, 'src.cs'),
+      '[Route("src/items")]\npublic class ItemsController { [HttpGet("{id}")] public string Get(string id) { return id + "!"; } }\n');
+    await captureStep(f.root, 'p', 1, 'HEAD', 'fixture', null);
+    const record = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'steps', '1.json'), 'utf8'));
+    assert.deepEqual(record.prediction.anchors.hit, ['GET /src/items/{id:guid}']);
+    assert.deepEqual(record.prediction.anchors.missed, []);
+    assert.ok(record.actualAnchors.includes('GET /src/items/{id}'));
   } finally { await closeFixture(f); }
 });
 
