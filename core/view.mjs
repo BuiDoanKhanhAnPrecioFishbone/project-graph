@@ -257,6 +257,10 @@ function planNodes(check, plan, stepNumber, config) {
 function addWarnings(nodes, check, record) {
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const warnings = [...(check.warnings ?? []), ...(record?.duplicateWarnings ?? []), ...(record?.twinWarnings ?? [])];
+  const twinWarnings = [
+    ...(record?.twinWarnings ?? []),
+    ...(check.warnings ?? []).filter((warning) => /^twin\b/.test(warning)),
+  ];
   for (const warning of warnings) {
     const caller = /^caller not reviewed: (\S+) is called by (\d+) unchanged/.exec(warning);
     if (caller && byId.has(caller[1])) byId.get(caller[1]).warn.push({
@@ -269,7 +273,7 @@ function addWarnings(nodes, check, record) {
       kind: 'dup', text: `Looks like ${duplicate[2]} (body ${duplicate[3]}).`, other: duplicate[2],
     });
   }
-  for (const warning of warnings) {
+  for (const warning of twinWarnings) {
     const anchor = String(warning).match(/(\S+#\S+)/)?.[1];
     if (anchor && byId.has(anchor)) byId.get(anchor).warn.push({ kind: 'twin', text: String(warning) });
   }
