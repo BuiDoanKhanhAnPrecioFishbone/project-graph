@@ -28,7 +28,7 @@ import { actualAnchorList, prediction, syntheticDiff } from '../core/plan-cli.mj
 import { captureStep } from '../core/capture.mjs';
 import { planMain } from '../core/plan-cli.mjs';
 import { baseFor } from '../core/base.mjs';
-import { buildBlocks, buildReviewItems, parseViewPatch, renderViewHtml } from '../core/view.mjs';
+import { buildBlocks, buildReviewItems, parseViewPatch, placedLineCount, renderViewHtml } from '../core/view.mjs';
 import { symbols as tsSymbols } from '../plugins/lang-ts/index.mjs';
 
 const PRODUCT_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -2129,21 +2129,31 @@ test('probe: a command field replaces the default check argv', async () => {
 test('view: each changed line is placed once; p equals t', () => {
   const parsed = parseViewPatch([
     'diff --git a/src.ts b/src.ts',
-    '@@ -1,8 +1,9 @@',
+    '@@ -1,8 +1,10 @@',
     '+import { x } from "./x";',
+    '+const top = x;',
     ' export class Outer {',
     '   method() {',
     '+    return x;',
+    '+const trailing = 1;',
     '   }',
     ' }',
   ].join('\n'));
-  const result = buildBlocks(parsed, [
-    { id: 'src.ts#Outer', file: 'src.ts', kind: 'Class', start: 2, end: 6 },
-    { id: 'src.ts#Outer.method', file: 'src.ts', kind: 'Method', start: 3, end: 5 },
+  const ownership = buildBlocks(parsed, [
+    { id: 'src.ts#Outer', file: 'src.ts', kind: 'Class', start: 3, end: 8 },
+    { id: 'src.ts#Outer.method', file: 'src.ts', kind: 'Method', start: 4, end: 5 },
   ]);
-  assert.equal(result.linePlaced, result.lineTotal);
-  assert.equal(result.linePlaced, 2);
-  assert.equal(result.blocks.reduce((sum, block) => sum + block.add + block.del, 0), 2);
+  const nodes = [
+    { id: 'src.ts#Outer', file: 'src.ts', kind: 'Class', blocks: [], plan: 'planned', warn: [] },
+    { id: 'src.ts#Outer.method', file: 'src.ts', kind: 'Method', blocks: [], plan: 'planned', warn: [] },
+  ];
+  for (const node of nodes) node.blocks = ownership.blocks.filter((block) => block.owner === node.id);
+  const items = buildReviewItems({
+    nodes, orphan: ownership.orphan, files: [{ file: 'src.ts', test: false }],
+  });
+  assert.equal(ownership.lineTotal, 4);
+  assert.equal(placedLineCount(items), ownership.lineTotal);
+  assert.equal(ownership.blocks.reduce((sum, block) => sum + block.add + block.del, 0), 4);
 });
 
 test('view: the smallest symbol owns a line; a nested function folds into its parent', () => {
@@ -2156,12 +2166,40 @@ test('view: the smallest symbol owns a line; a nested function folds into its pa
     '   }',
     '   return inner();',
     ' }',
+    'diff --git a/class.ts b/class.ts',
+    '@@ -1,4 +1,5 @@',
+    ' class Box {',
+    '   method() {',
+    '+    return 3;',
+    '   }',
+    ' }',
   ].join('\n'));
   const result = buildBlocks(parsed, [
     { id: 'src.ts#outer', file: 'src.ts', kind: 'Function', start: 1, end: 6 },
     { id: 'src.ts#inner', file: 'src.ts', kind: 'Function', start: 2, end: 4 },
+    { id: 'class.ts#Box', file: 'class.ts', kind: 'Class', start: 1, end: 5 },
+    { id: 'class.ts#Box.method', file: 'class.ts', kind: 'Method', start: 2, end: 4 },
   ]);
   assert.equal(result.blocks.find((block) => block.add)?.owner, 'src.ts#outer');
+  assert.equal(result.blocks.find((block) => block.file === 'class.ts')?.owner, 'class.ts#Box.method');
+});
+
+test('view: a line whose owner is not an item lowers p', () => {
+  const parsed = parseViewPatch([
+    'diff --git a/src.ts b/src.ts',
+    '@@ -1,1 +1,2 @@',
+    ' function target() {',
+    '+  return 2;',
+  ].join('\n'));
+  const ownership = buildBlocks(parsed, [
+    { id: 'src.ts#target', file: 'src.ts', kind: 'Function', start: 1, end: 2 },
+  ]);
+  const items = buildReviewItems({
+    nodes: [{ id: 'src.ts#target', file: 'src.ts', kind: 'Function', blocks: [], plan: 'planned', warn: [] }],
+    orphan: ownership.orphan,
+    files: [{ file: 'src.ts', test: false }],
+  });
+  assert.ok(placedLineCount(items) < ownership.lineTotal);
 });
 
 test('view: a deleted line is placed at the next new-side line', () => {
@@ -2191,8 +2229,12 @@ test('view: top-level code lines go to one item; test-file lines to one item per
     nodes: [], blocks: buildBlocks(parsed, []).blocks, orphan: buildBlocks(parsed, []).orphan,
     files: [{ file: 'src.ts', test: false }, { file: 'tests/a.test.ts', test: true }],
   });
+  const codeItem = result.find((item) => item.rest && !item.test);
+  const testItem = result.find((item) => item.rest && item.test);
   assert.equal(result.filter((item) => item.rest && !item.test).length, 1);
   assert.equal(result.filter((item) => item.rest && item.test).length, 1);
+  assert.deepEqual(codeItem.blocks.map((block) => block.file), ['src.ts']);
+  assert.deepEqual(testItem.blocks.map((block) => block.file), ['tests/a.test.ts']);
 });
 
 test('view: a route item shows its handler code; the handler is not listed twice', () => {

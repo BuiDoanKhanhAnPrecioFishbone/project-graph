@@ -131,7 +131,9 @@ export function buildBlocks(files, nodes) {
   const owner = ownerFor(normalized);
   const blocks = [];
   const orphan = [];
-  let lineTotal = 0;
+  const lineTotal = files.reduce((sum, file) => sum + (file.hunks ?? []).reduce(
+    (fileSum, hunk) => fileSum + hunk.lines.filter((line) => line[0] !== ' ').length, 0,
+  ), 0);
   for (const file of files) for (const hunk of file.hunks ?? []) {
     const lines = hunk.lines;
     const positions = linePosition(lines);
@@ -157,7 +159,6 @@ export function buildBlocks(files, nodes) {
       let to = end;
       while (to < lines.length && to - end < 2 && lines[to][0] === ' ') to++;
       const changed = lines.slice(index, end).filter((line) => line[0] !== ' ');
-      lineTotal += changed.length;
       const block = {
         file: file.file,
         owner: itemOwner,
@@ -171,7 +172,18 @@ export function buildBlocks(files, nodes) {
       index = end;
     }
   }
-  return { blocks, orphan, lineTotal, linePlaced: blocks.reduce((sum, block) => sum + block.add + block.del, 0) };
+  return { blocks, orphan, lineTotal };
+}
+
+export function placedLineCount(items) {
+  const seen = new Set();
+  let count = 0;
+  for (const item of items) for (const block of item.blocks ?? []) {
+    if (seen.has(block)) continue;
+    seen.add(block);
+    count += block.add + block.del;
+  }
+  return count;
 }
 
 function itemGroup(item) {
@@ -304,6 +316,7 @@ export function buildViewData({ check, plan = null, stepNumber = null, files, pa
     nodes.some((node) => node.id === edge.to) && edge.from !== edge.to)
     .map((edge) => ({ from: edge.from, to: edge.to, kind: edge.kind }));
   const fileRows = files.map((file) => ({ file: file.file, add: file.add, del: file.del, isNew: file.isNew, test: isTestPath(file.file, config) }));
+  const reviewItems = buildReviewItems({ nodes, orphan: ownership.orphan, files: fileRows });
   const flowIds = [...new Map((check.plugins ?? []).flatMap((plugin) => plugin.flowsTouched ?? []).map((flow) => [flow.id, flow])).values()];
   const steps = (plan?.steps ?? []).map((step) => ({
     n: step.n, title: step.title, planned: ['add', 'modify', 'remove'].reduce((sum, key) => sum + (step.delta?.[key] ?? []).length, 0),
@@ -311,7 +324,9 @@ export function buildViewData({ check, plan = null, stepNumber = null, files, pa
   return {
     planId: plan?.id ?? null, goal: plan?.goal ?? null, steps,
     step: { n: selectedStep.n, title: selectedStep.title, base: check.base, head, baseSource: check.baseSource, exit: check.exitCode, seconds: check.durationSeconds },
-    nodes, edges, files: fileRows, orphan: ownership.orphan, lineTotal: ownership.lineTotal, linePlaced: ownership.linePlaced,
+    nodes, edges, files: fileRows, orphan: ownership.orphan, items: reviewItems.map((item) => ({
+      id: item.id, plan: item.plan, test: item.test, warn: item.warn ?? [],
+    })), lineTotal: ownership.lineTotal, linePlaced: placedLineCount(reviewItems),
     lineOrphan: ownership.orphan.reduce((sum, block) => sum + block.add + block.del, 0),
     flows: { touched: flowIds, predicted: selectedStep.flows ?? [] },
     twins: check.changedInternalTwins ?? [], missing: check.planMissing ?? [],
