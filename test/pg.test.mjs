@@ -2273,7 +2273,7 @@ test('ts: describe/it/test in a test file are TestCase symbols; not in a non-tes
 });
 
 test('check json: callers are complete and unique past 21', async () => {
-  const callers = Array.from({ length: 25 }, (_, index) => `export function caller${index}() { return target(); }`).join('\n');
+  const callers = Array.from({ length: 25 }, (_, index) => `export function caller${index}() {\n  return target();\n  return target();\n}`).join('\n');
   const f = await graphFixture({ source: `export function target() {\n  return 1;\n}\n${callers}\n` });
   try {
     await writeFile(join(f.root, 'src.ts'), `export function target() {\n  return 2;\n}\n${callers}\n`);
