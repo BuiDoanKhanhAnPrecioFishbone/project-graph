@@ -1675,9 +1675,9 @@ test('plan impact: production callers are retained ahead of the caller cap', asy
 test('jsx: a rendered component is a call edge', async () => {
   const f = await graphFixture({
     fileName: 'page.tsx',
-    source: 'import { CvDocumentView } from "./components.tsx";\nexport function Page() { return <CvDocumentView />; }\n',
+    source: 'import { LedgerView } from "./components.tsx";\nexport function Page() { return <LedgerView />; }\n',
     extraFiles: {
-      'components.tsx': 'export function CvDocumentView() { return null; }\n',
+      'components.tsx': 'export function LedgerView() { return null; }\n',
     },
   });
   try {
@@ -1688,7 +1688,34 @@ test('jsx: a rendered component is a call edge', async () => {
     assert.ok(graph.edges.some((edge) =>
       edge.kind === 'CALLS' &&
       edge.from === 'page.tsx#Page' &&
-      edge.to === 'components.tsx#CvDocumentView'));
+      edge.to === 'components.tsx#LedgerView'));
+  } finally { await closeFixture(f); }
+});
+
+test('jsx: generic type arguments are not edges', async () => {
+  const f = await graphFixture({
+    fileName: 'page.tsx',
+    source: [
+      'export interface Ledger {}',
+      'export function Page() {',
+      '  const [value] = useState<Ledger>(null);',
+      '  const map = new Map<string, Ledger>();',
+      '  const promise = Promise<Ledger>;',
+      '  const comparison = a < Ledger;',
+      '  return (',
+      '    <Panel />',
+      '  );',
+      '}',
+      'export function Panel() { return null; }',
+    ].join('\n'),
+  });
+  try {
+    const graph = await createLocalEngine({
+      root: f.root,
+      config: { codeExtensions: ['.ts', '.tsx'], exclude: ['.graph/**'], testGlobs: ['**/*.test.*'] },
+    }).projectGraph();
+    const edges = graph.edges.filter((edge) => edge.kind === 'CALLS' && edge.from === 'page.tsx#Page');
+    assert.deepEqual(edges.map((edge) => edge.to), ['page.tsx#Panel']);
   } finally { await closeFixture(f); }
 });
 

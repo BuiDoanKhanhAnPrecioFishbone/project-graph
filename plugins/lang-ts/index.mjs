@@ -89,6 +89,10 @@ function callSites(rel, raw, idx) {
     }
     const code = idx.F.code.slice(start, end);
     for (const match of code.matchAll(/<\s*([A-Z][\w$]*)(?:\s*\.\s*([A-Z][\w$]*))?\b/g)) {
+      const prefix = code.slice(0, match.index);
+      const previous = prefix.match(/\S(?=\s*$)/)?.[0];
+      const previousWord = prefix.match(/\b([A-Za-z_$][\w$]*)\s*$/)?.[1];
+      if (previous && /[A-Za-z0-9_$)\].]/.test(previous) && previousWord !== 'return') continue;
       sites.push({
         enclosing,
         name: match[2] ?? match[1],
