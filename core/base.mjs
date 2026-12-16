@@ -31,3 +31,7 @@ export function baseFor(root, { base = null, planId = null, active = undefined }
   const mergeBase = git(root, ['merge-base', 'HEAD', 'origin/main']);
   return { base: mergeBase ?? 'HEAD', source: mergeBase ? 'merge-base' : 'fallback HEAD' };
 }
+
+export function gitRef(root, ref) {
+  return git(root, ['rev-parse', ref]);
+}

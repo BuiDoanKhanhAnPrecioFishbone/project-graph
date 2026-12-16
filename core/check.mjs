@@ -12,7 +12,7 @@ import { comparePlan } from './plan.mjs';
 import { compareTwins } from './twins.mjs';
 import { runPlugins, selectedFlows } from './plugins.mjs';
 import { renderSummary } from './report.mjs';
-import { baseFor } from './base.mjs';
+import { baseFor, gitRef } from './base.mjs';
 
 export async function runCheck(options = {}) {
   const root = options.root ?? process.cwd();
@@ -74,6 +74,50 @@ export async function runCheck(options = {}) {
     const plan = options.plan ?? (effectivePlanId
       ? JSON.parse(readFileSync(join(root, '.graph', 'plans', effectivePlanId, 'plan.json'), 'utf8'))
       : null);
+    const impactRecord = effectivePlanId
+      ? readJsonIfPresent(join(root, '.graph', 'plans', effectivePlanId, 'impact.json'), null)
+      : null;
+    const hasPlannedAdds = (plan?.steps ?? [])
+      .filter((item) => effectiveStep == null || Number(item.n) === Number(effectiveStep))
+      .some((item) => (item.delta?.add ?? []).length > 0);
+    if (impactRecord?.step != null && Number(impactRecord.step) === Number(effectiveStep) &&
+      hasPlannedAdds && impactRecord.base === gitRef(root, 'HEAD')) {
+      const result = {
+        base: baseChoice.base,
+        baseSource: baseChoice.source,
+        planId: effectivePlanId,
+        planStep: effectiveStep,
+        planActive: Boolean(activePlan && !options.plan && !options.planId),
+        engine,
+        surface: [],
+        internal: [],
+        counts: { added: 0, modified: 0 },
+        planActual: [],
+        planMissing: [],
+        warnings: [],
+        infos: [],
+        violations: ['base is HEAD: nothing to check'],
+        plugins: [],
+        pluginLines: [],
+        indexSeconds: 0,
+        indexSummary: { files: 0, parsed: 0, cached: 0 },
+        edges: [],
+        durationSeconds: Math.round((Date.now() - started) / 100) / 10,
+        anchorTotal: 0,
+        anchorResolved: 0,
+        exitCode: 3,
+      };
+      result.summary = 'base is HEAD: nothing to check';
+      if (options.writeOutput !== false) {
+        const outDir = join(root, '.graph', 'out');
+        mkdirSync(outDir, { recursive: true });
+        writeFileSync(join(outDir, 'check.json'), `${JSON.stringify(result, null, 2)}\n`);
+        if (effectivePlanId && effectiveStep != null) {
+          writeFileSync(join(outDir, `step-${effectiveStep}.check.json`), `${JSON.stringify(result, null, 2)}\n`);
+        }
+      }
+      return result;
+    }
     const planResult = comparePlan(surface, plan, effectiveStep, [...surface, ...internal]);
     const twins = options.twins ?? readJsonIfPresent(join(root, '.graph', 'twins.json'), { groups: [], distinct: [] });
     const changedAnchors = new Set(surfaced.map((node) => node.anchor));

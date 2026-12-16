@@ -1573,6 +1573,51 @@ test('plan impact: impact.json records the plan hash and HEAD', async () => {
   } finally { await closeFixture(f); }
 });
 
+test('impact: re-running a step keeps its base', async () => {
+  const f = await graphFixture();
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    const initialHead = f.git(['rev-parse', 'HEAD']).stdout.trim();
+    await planMain(['impact', 'p', '--root', f.root]);
+    await writeFile(join(f.root, 'src.ts'), 'export function target() { return 2; }\n');
+    assert.equal(f.git(['add', 'src.ts']).status, 0);
+    assert.equal(f.git(['commit', '-qm', 'change']).status, 0);
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'plan', 'impact', 'p', '--root', f.root], { encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0);
+    assert.match(result.stdout, /base kept [0-9a-f]{7} \(use --rebase to move it\)/);
+    const record = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    assert.equal(record.base, initialHead);
+  } finally { await closeFixture(f); }
+});
+
+test('impact: --rebase moves the base', async () => {
+  const f = await graphFixture();
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    await planMain(['impact', 'p', '--root', f.root]);
+    await writeFile(join(f.root, 'src.ts'), 'export function target() { return 2; }\n');
+    assert.equal(f.git(['add', 'src.ts']).status, 0);
+    assert.equal(f.git(['commit', '-qm', 'change']).status, 0);
+    const newHead = f.git(['rev-parse', 'HEAD']).stdout.trim();
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'plan', 'impact', 'p', '--root', f.root, '--rebase', '--base', 'HEAD'], { encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0);
+    assert.match(result.stdout, /base rebased to [0-9a-f]{7}/);
+    const record = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    assert.equal(record.base, newHead);
+  } finally { await closeFixture(f); }
+});
+
+test('check: base at HEAD with planned adds is a violation', async () => {
+  const f = await graphFixture();
+  try {
+    await planFixture(f, { delta: { add: ['src.ts#newThing'], modify: [], remove: [] } });
+    assert.equal(await planMain(['impact', 'p', '--root', f.root]), 0);
+    const result = await runCheck({ root: f.root, planId: 'p', step: 1 });
+    assert.equal(result.exitCode, 3);
+    assert.equal(result.summary, 'base is HEAD: nothing to check');
+  } finally { await closeFixture(f); }
+});
+
 test('plan impact: a modify anchor that does not resolve is a violation', async () => {
   const f = await graphFixture();
   try { await planFixture(f, { delta: { add: [], modify: ['src.ts#missing'], remove: [] } }); assert.equal(await planMain(['impact', 'p', '--root', f.root]), 3); }

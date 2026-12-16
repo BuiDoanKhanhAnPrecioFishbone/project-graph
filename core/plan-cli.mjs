@@ -77,9 +77,17 @@ function prediction(planned, actual, matches = (left, right) => left === right) 
   };
 }
 
-export async function impact(root, id, stepNumber, json = false, base = 'HEAD') {
+export async function impact(root, id, stepNumber, json = false, base = 'HEAD', rebase = false) {
   const plan = readPlan(root, id);
   const step = planStep(plan, stepNumber ?? plan.steps?.[0]?.n);
+  const impactPath = join(root, '.graph', 'plans', id, 'impact.json');
+  let previous = null;
+  if (existsSync(impactPath)) {
+    try { previous = JSON.parse(readFileSync(impactPath, 'utf8')); } catch { previous = null; }
+  }
+  const previousStep = previous?.step != null && Number(previous.step) === Number(step.n);
+  const baseKept = previousStep && !rebase && previous.base;
+  if (baseKept) base = previous.base;
   const config = readGraphConfig(root);
   const engine = createLocalEngine({ root, config });
   const symbols = await engine.allSymbols({ snapshot: true });
@@ -169,12 +177,18 @@ export async function impact(root, id, stepNumber, json = false, base = 'HEAD') 
     }
   }
   const resolvedBase = git(root, ['rev-parse', base]) || base;
+  const baseLine = baseKept
+    ? `base kept ${resolvedBase.slice(0, 7)} (use --rebase to move it)`
+    : rebase
+      ? `base rebased to ${resolvedBase.slice(0, 7)}`
+      : null;
   const result = {
     id, step: step.n, goal: plan.goal, base: resolvedBase, head: git(root, ['rev-parse', 'HEAD']),
     planHash: planHash(plan), anchors, callers, twins, flows, flowLines, similar, solutions,
     warnings, violations,
     lines: [
       `plan ${id} step ${step.n}: ${plan.goal ?? ''}`,
+      ...(baseLine ? [baseLine] : []),
       ...[...anchors.modify, ...anchors.remove].map((anchor) =>
         (() => {
           const item = callers[anchor] ?? {};
@@ -216,7 +230,7 @@ export async function planMain(argv = process.argv.slice(2)) {
     const json = args.includes('--json');
     const baseIndex = args.indexOf('--base');
     return impact(root, id, stepIndex >= 0 ? Number(args[stepIndex + 1]) : null, json,
-      baseIndex >= 0 ? args[baseIndex + 1] : 'HEAD');
+      baseIndex >= 0 ? args[baseIndex + 1] : 'HEAD', args.includes('--rebase'));
   }
   if (action === 'use') {
     const out = join(root, '.graph', 'out', 'active-plan.json');
