@@ -87,6 +87,15 @@ function callSites(rel, raw, idx) {
     for (const match of body.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\.\s*([A-Za-z_$][\w$]*)\s*\(/g)) {
       sites.push({ enclosing, name: match[2], receiver: match[1], line: lineOf(start + match.index) });
     }
+    const code = idx.F.code.slice(start, end);
+    for (const match of code.matchAll(/<\s*([A-Z][\w$]*)(?:\s*\.\s*([A-Z][\w$]*))?\b/g)) {
+      sites.push({
+        enclosing,
+        name: match[2] ?? match[1],
+        receiver: match[2] ? match[1] : null,
+        line: lineOf(start + match.index),
+      });
+    }
   };
   for (const fn of idx.functions) scan(fn.name, fn.body[0], fn.body[1]);
   for (const object of idx.objects) {
@@ -171,6 +180,9 @@ export function indexTs(rel, raw) {
       const asM = /^([\w$]+)\s+as\s+([\w$]+)$/.exec(p);
       imports.push({ imported: asM ? asM[1] : p, local: asM ? asM[2] : p, from: m[2], line: F.lineOf(m.index) });
     }
+  }
+  for (const m of raw.matchAll(/import\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s*['"]([^'"]+)['"]/g)) {
+    imports.push({ imported: '*', local: m[1], namespace: true, from: m[2], line: F.lineOf(m.index) });
   }
   return { rel, F, objects, functions, imports };
 }

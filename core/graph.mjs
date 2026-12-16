@@ -109,7 +109,7 @@ function buildTsEdges(facts, options, edges, unresolved) {
       const imported = imports.get(site.receiver ?? site.name);
       if (imported) {
         const targetFact = byFile.get(imported.targetFile);
-        candidates = symbolFor(targetFact, site.name, site.receiver ? imported.imported : null);
+        candidates = symbolFor(targetFact, site.name, site.receiver && !imported.namespace ? imported.imported : null);
         if (!site.receiver && candidates.length === 0) candidates = symbolFor(targetFact, imported.imported);
       } else if (site.receiver) {
         candidates = symbolFor(fact, site.name, site.receiver);

@@ -1672,6 +1672,81 @@ test('plan impact: production callers are retained ahead of the caller cap', asy
   } finally { await closeFixture(f); }
 });
 
+test('jsx: a rendered component is a call edge', async () => {
+  const f = await graphFixture({
+    fileName: 'page.tsx',
+    source: 'import { CvDocumentView } from "./components.tsx";\nexport function Page() { return <CvDocumentView />; }\n',
+    extraFiles: {
+      'components.tsx': 'export function CvDocumentView() { return null; }\n',
+    },
+  });
+  try {
+    const graph = await createLocalEngine({
+      root: f.root,
+      config: { codeExtensions: ['.ts', '.tsx'], exclude: ['.graph/**'], testGlobs: ['**/*.test.*'] },
+    }).projectGraph();
+    assert.ok(graph.edges.some((edge) =>
+      edge.kind === 'CALLS' &&
+      edge.from === 'page.tsx#Page' &&
+      edge.to === 'components.tsx#CvDocumentView'));
+  } finally { await closeFixture(f); }
+});
+
+test('jsx: a member component is a call edge', async () => {
+  const f = await graphFixture({
+    fileName: 'page.tsx',
+    source: 'import * as Ui from "./ui.tsx";\nexport function Page() { return <Ui.Button />; }\n',
+    extraFiles: {
+      'ui.tsx': 'export function Button() { return null; }\n',
+    },
+  });
+  try {
+    const graph = await createLocalEngine({
+      root: f.root,
+      config: { codeExtensions: ['.ts', '.tsx'], exclude: ['.graph/**'], testGlobs: ['**/*.test.*'] },
+    }).projectGraph();
+    assert.ok(graph.edges.some((edge) =>
+      edge.kind === 'CALLS' &&
+      edge.from === 'page.tsx#Page' &&
+      edge.to === 'ui.tsx#Button'));
+  } finally { await closeFixture(f); }
+});
+
+test('jsx: lower-case tags are not edges', async () => {
+  const f = await graphFixture({
+    fileName: 'page.tsx',
+    source: 'export function Page() { return <div><span /></div>; }\n',
+  });
+  try {
+    const graph = await createLocalEngine({
+      root: f.root,
+      config: { codeExtensions: ['.ts', '.tsx'], exclude: ['.graph/**'], testGlobs: ['**/*.test.*'] },
+    }).projectGraph();
+    assert.equal(graph.edges.some((edge) => edge.kind === 'CALLS' && edge.from === 'page.tsx#Page'), false);
+  } finally { await closeFixture(f); }
+});
+
+test('impact: caller breakdown counts all callers', async () => {
+  const testCallers = Array.from({ length: 6 }, (_, index) =>
+    `export function testCaller${index}() { return target(); }`).join('\n');
+  const f = await graphFixture({
+    source: 'export function target() { return 1; }\n',
+    testSource: `import { target } from "../src.ts";\n${testCallers}`,
+    extraFiles: {
+      'prod-a.ts': 'import { target } from "./src.ts";\nexport function prodA() { return target(); }\n',
+      'prod-b.ts': 'import { target } from "./src.ts";\nexport function prodB() { return target(); }\n',
+    },
+  });
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    const result = spawnSync(process.execPath, [
+      join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'plan', 'impact', 'p', '--root', f.root,
+    ], { encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /callers 8: 2 prod, 6 test:/);
+  } finally { await closeFixture(f); }
+});
+
 test('check without --base uses the plan impact base', async () => {
   const f = await graphFixture({ source: 'export function other() { return 1; }\n' });
   try {

@@ -104,7 +104,11 @@ export async function impact(root, id, stepNumber, json = false, base = 'HEAD') 
       const rightTest = matchesGlob(right.anchor.split('#', 1)[0], config.testGlobs ?? []);
       return Number(leftTest) - Number(rightTest);
     });
-    callers[anchor] = { count: tree.length, anchors: tree.slice(0, 5) };
+    const testCount = tree.filter((item) =>
+      matchesGlob(item.anchor.split('#', 1)[0], config.testGlobs ?? [])).length;
+    callers[anchor] = {
+      count: tree.length, prodCount: tree.length - testCount, testCount, anchors: tree.slice(0, 5),
+    };
   }
   const twinData = existsSync(join(root, '.graph', 'twins.json'))
     ? JSON.parse(readFileSync(join(root, '.graph', 'twins.json'), 'utf8')) : { groups: [] };
@@ -173,9 +177,9 @@ export async function impact(root, id, stepNumber, json = false, base = 'HEAD') 
       `plan ${id} step ${step.n}: ${plan.goal ?? ''}`,
       ...[...anchors.modify, ...anchors.remove].map((anchor) =>
         (() => {
-          const items = callers[anchor]?.anchors ?? [];
-          const test = items.filter((item) => matchesGlob(item.anchor.split('#', 1)[0], config.testGlobs ?? [])).length;
-          return `modify/remove ${anchor} (callers ${callers[anchor]?.count ?? 0}: ${items.length - test} prod, ${test} test: ${items.map((item) => item.anchor).join(', ') || 'none'})`;
+          const item = callers[anchor] ?? {};
+          const items = item.anchors ?? [];
+          return `modify/remove ${anchor} (callers ${item.count ?? 0}: ${item.prodCount ?? 0} prod, ${item.testCount ?? 0} test: ${items.map((caller) => caller.anchor).join(', ') || 'none'})`;
         })()),
       ...twins.map((group) => `twin ${group.id}: ${group.policy}`),
       ...similar.map((item) => `similar: ${item.similar} (name ${item.score.toFixed(2)})`),
