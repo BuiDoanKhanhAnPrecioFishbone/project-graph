@@ -52,7 +52,9 @@ export function parseUnifiedDiff(text, untracked = {}) {
 }
 
 function runGit(root, args) {
-  const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
+  const result = spawnSync('git', args, {
+    cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 20 * 1024 * 1024,
+  });
   if (result.status !== 0) throw new Error(result.stderr || `git ${args.join(' ')} failed`);
   return result.stdout;
 }
