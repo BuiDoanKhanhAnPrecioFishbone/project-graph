@@ -12,6 +12,7 @@ import { comparePlan } from './plan.mjs';
 import { compareTwins } from './twins.mjs';
 import { runPlugins, selectedFlows } from './plugins.mjs';
 import { renderSummary } from './report.mjs';
+import { baseFor } from './base.mjs';
 
 export async function runCheck(options = {}) {
   const root = options.root ?? process.cwd();
@@ -23,6 +24,7 @@ export async function runCheck(options = {}) {
     if (engine === 'gitnexus') {
       return {
         base: options.base ?? 'HEAD',
+        baseSource: options.baseSource,
         surface: [], internal: [], counts: { added: 0, modified: 0 },
         planActual: [], planMissing: [], warnings: [], infos: [], violations: [],
         anchorTotal: 0, anchorResolved: 0, exitCode: 2, engine,
@@ -164,6 +166,7 @@ export async function runCheck(options = {}) {
     const anchorResolved = anchorTotal - twinResult.violations.length;
     const result = {
       base: options.base ?? 'HEAD',
+      baseSource: options.baseSource,
       planId: effectivePlanId,
       planStep: effectiveStep,
       planActive: Boolean(activePlan && !options.plan && !options.planId),
@@ -243,12 +246,10 @@ export async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   if (args.root) args.root = resolve(args.root);
   if (!args.base) {
-    const { spawnSync } = await import('node:child_process');
-    const mergeBase = spawnSync('git', ['merge-base', 'HEAD', 'origin/main'], {
-      cwd: args.root ?? process.cwd(), encoding: 'utf8',
-    });
-    args.base = mergeBase.status === 0 ? mergeBase.stdout.trim() : 'HEAD';
-  }
+    const selected = baseFor(args.root ?? process.cwd(), { planId: args.planId });
+    args.base = selected.base;
+    args.baseSource = selected.source;
+  } else args.baseSource = 'explicit';
   const result = await runCheck(args);
   process.stdout.write(args.json ? `${JSON.stringify(result, null, 2)}\n` : `${result.summary}\n`);
   return result.exitCode;

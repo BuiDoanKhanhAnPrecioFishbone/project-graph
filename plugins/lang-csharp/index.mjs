@@ -11,7 +11,7 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'csharp';
-export const version = '13';
+export const version = '14';
 export const extensions = ['.cs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
@@ -202,7 +202,7 @@ const RESPONSE_BY_STATUS_NAME = { BadRequest: 400, Unauthorized: 401, Forbidden:
   UnprocessableEntity: 422, InternalServerError: 500 };
 
 const MOD = '(?:\\b(?:public|private|protected|internal|static|async|virtual|override|sealed|new|readonly|partial|extern|unsafe|abstract)\\s+)*';
-const RET = '(?:\\([^;{}()]*\\)\\??|[A-Za-z_][\\w.]*(?:\\s*<[^;{}()=]*?>)?(?:\\?|\\[\\])?)';
+const RET = '(?:\\([^;{}]*\\)\\??|[A-Za-z_][\\w.]*(?:\\s*<[^;{}=]*?>)?(?:\\?|\\[\\])?)';
 const METHOD_RE = new RegExp(
   `((?:\\[[^\\]\\n]*\\]\\s*)*)(${MOD})(${RET})\\s+([A-Za-z_]\\w*)\\s*(<[^;{}()]*?>)?\\s*\\(([^;{}]*?)\\)\\s*(?:where\\b[^{;=]*?)?(\\{|=>|;)`,
   'dg',

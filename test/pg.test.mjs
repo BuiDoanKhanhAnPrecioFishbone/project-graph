@@ -26,6 +26,7 @@ import { probeArgv } from '../core/probe.mjs';
 import { actualAnchorList, prediction, syntheticDiff } from '../core/plan-cli.mjs';
 import { captureStep } from '../core/capture.mjs';
 import { planMain } from '../core/plan-cli.mjs';
+import { baseFor } from '../core/base.mjs';
 
 const PRODUCT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -1091,6 +1092,51 @@ test('calls cs: a primary-constructor parameter resolves as a field receiver', (
   assert.equal(site.receiverVia, 'field');
 });
 
+test('csharp indexes a method with a tuple return type', () => {
+  const raw = `public class Worker
+{
+    public async Task<(Row Value, Proposal Result)> ApplyAsync()
+    {
+        return default;
+    }
+}
+public class Caller(Worker worker)
+{
+    public void Run()
+    {
+        worker.ApplyAsync();
+    }
+}
+public class Row { }
+public class Proposal { }`;
+  const parsed = csharpFacts('Worker.cs', raw);
+  assert.ok(parsed.symbols.some((symbol) => symbol.className === 'Worker' && symbol.name === 'ApplyAsync'));
+  const graph = buildProjectGraph([{ ...parsed, filePath: 'Worker.cs' }]);
+  assert.equal(graph.edges.find((edge) => edge.kind === 'CALLS')?.to, 'Worker.cs#Worker.ApplyAsync');
+});
+
+test('csharp resolves calls when the namespace has the same name as a type', () => {
+  const raw = `namespace Demo.Services;
+public record Ledger;
+namespace Demo.Services.Ledger;
+public static class LedgerSheet
+{
+    public static Ledger FromRows() => new();
+}
+public class Caller(LedgerSheet flat)
+{
+    public Ledger RunStatic() => LedgerSheet.FromRows();
+    public Ledger RunField() => flat.FromRows();
+}`;
+  const parsed = csharpFacts('Ledger.cs', raw);
+  const graph = buildProjectGraph([{ ...parsed, filePath: 'Ledger.cs' }]);
+  const calls = graph.edges.filter((edge) => edge.kind === 'CALLS');
+  assert.deepEqual(calls.map((edge) => [edge.to, edge.status]), [
+    ['Ledger.cs#LedgerSheet.FromRows', 'exact'],
+    ['Ledger.cs#LedgerSheet.FromRows', 'exact'],
+  ]);
+});
+
 test('calls cs: a qualified static type path resolves from its final type', () => {
   const graph = buildProjectGraph([
     { filePath: 'Caller.cs', symbols: [{ name: 'Go', kind: 'Method', className: 'Caller', filePath: 'Caller.cs' }], imports: [], callSites: [
@@ -1552,6 +1598,73 @@ test('plan impact: production callers come before test callers', async () => {
     const record = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
     const anchors = record.callers['src.ts#target'].anchors;
     if (anchors.length > 1) assert.ok(!anchors[0].anchor.includes('/tests/'));
+  } finally { await closeFixture(f); }
+});
+
+test('plan impact: production callers are retained ahead of the caller cap', async () => {
+  const f = await graphFixture({
+    source: [
+      'export function target() { return 1; }',
+      'export function prod() { return target(); }',
+      '',
+    ].join('\n'),
+    testSource: Array.from({ length: 6 }, (_, index) =>
+      `import { target } from "../src.ts";\ntest("x${index}", () => target());`).join('\n'),
+  });
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    await planMain(['impact', 'p', '--root', f.root]);
+    const record = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    const callers = record.callers['src.ts#target'].anchors.map((item) => item.anchor);
+    assert.ok(callers.includes('src.ts#prod'));
+  } finally { await closeFixture(f); }
+});
+
+test('check without --base uses the plan impact base', async () => {
+  const f = await graphFixture({ source: 'export function other() { return 1; }\n' });
+  try {
+    await planFixture(f, { delta: { add: ['src.ts#target'], modify: [], remove: [] } });
+    await planMain(['impact', 'p', '--root', f.root]);
+    await planMain(['use', 'p', '--root', f.root]);
+    await writeFile(join(f.root, 'src.ts'), 'export function other() { return 1; }\nexport function target() { return 2; }\n');
+    assert.equal(f.git(['add', 'src.ts']).status, 0);
+    assert.equal(f.git(['commit', '-qm', 'step one']).status, 0);
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'check', '--root', f.root, '--plan', 'p', '--step', '1'], {
+      encoding: 'utf8', windowsHide: true,
+    });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /base [a-f0-9]+ \(plan impact\)/);
+    assert.match(result.stdout, /src\.ts#target\s+planned/);
+  } finally { await closeFixture(f); }
+});
+
+test('check --base overrides the plan base', async () => {
+  const f = await graphFixture({ source: 'export function other() { return 1; }\n' });
+  try {
+    await planFixture(f, { delta: { add: ['src.ts#target'], modify: [], remove: [] } });
+    await planMain(['impact', 'p', '--root', f.root]);
+    await writeFile(join(f.root, 'src.ts'), 'export function other() { return 1; }\nexport function target() { return 2; }\n');
+    assert.equal(f.git(['add', 'src.ts']).status, 0);
+    assert.equal(f.git(['commit', '-qm', 'step one']).status, 0);
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'check', '--root', f.root, '--plan', 'p', '--step', '1', '--base', 'HEAD'], {
+      encoding: 'utf8', windowsHide: true,
+    });
+    assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /base HEAD \(explicit\)/);
+    assert.match(result.stdout, /src\.ts#target\s+PLANNED NOT DONE/);
+  } finally { await closeFixture(f); }
+});
+
+test('hook and check pick the same base', async () => {
+  const f = await graphFixture();
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    await planMain(['impact', 'p', '--root', f.root]);
+    const impact = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    const fromPlan = baseFor(f.root, { planId: 'p' });
+    const fromActive = baseFor(f.root, { active: { id: 'p' } });
+    assert.equal(fromPlan.base, impact.base);
+    assert.equal(fromActive.base, impact.base);
   } finally { await closeFixture(f); }
 });
 

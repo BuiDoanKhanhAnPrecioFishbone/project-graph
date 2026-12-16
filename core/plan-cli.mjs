@@ -96,7 +96,7 @@ export async function impact(root, id, stepNumber, json = false, base = 'HEAD') 
   const callers = {};
   const plannedSet = new Set([...anchors.add, ...anchors.modify, ...anchors.remove]);
   for (const anchor of [...anchors.modify, ...anchors.remove]) {
-    const tree = callersTree(graph, anchor, 2, 5);
+    const tree = callersTree(graph, anchor, 2, Number.MAX_SAFE_INTEGER);
     tree.sort((left, right) => {
       const planned = Number(plannedSet.has(right.anchor)) - Number(plannedSet.has(left.anchor));
       if (planned) return planned;
@@ -104,7 +104,7 @@ export async function impact(root, id, stepNumber, json = false, base = 'HEAD') 
       const rightTest = matchesGlob(right.anchor.split('#', 1)[0], config.testGlobs ?? []);
       return Number(leftTest) - Number(rightTest);
     });
-    callers[anchor] = { count: tree.length, anchors: tree };
+    callers[anchor] = { count: tree.length, anchors: tree.slice(0, 5) };
   }
   const twinData = existsSync(join(root, '.graph', 'twins.json'))
     ? JSON.parse(readFileSync(join(root, '.graph', 'twins.json'), 'utf8')) : { groups: [] };
@@ -164,8 +164,9 @@ export async function impact(root, id, stepNumber, json = false, base = 'HEAD') 
         stepFiles(step).includes(anchor.split('#', 1)[0]))) solutions.push(solution);
     }
   }
+  const resolvedBase = git(root, ['rev-parse', base]) || base;
   const result = {
-    id, step: step.n, goal: plan.goal, base, head: git(root, ['rev-parse', 'HEAD']),
+    id, step: step.n, goal: plan.goal, base: resolvedBase, head: git(root, ['rev-parse', 'HEAD']),
     planHash: planHash(plan), anchors, callers, twins, flows, flowLines, similar, solutions,
     warnings, violations,
     lines: [

@@ -1,0 +1,33 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+function git(root, args) {
+  const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
+function activePlanFor(root) {
+  const path = join(root, '.graph', 'out', 'active-plan.json');
+  if (!existsSync(path)) return null;
+  try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; }
+}
+
+export function baseFor(root, { base = null, planId = null, active = undefined } = {}) {
+  if (base) return { base, source: 'explicit' };
+  const selected = active === undefined ? activePlanFor(root) : active;
+  const id = planId ?? selected?.id;
+  if (id) {
+    const impactPath = join(root, '.graph', 'plans', id, 'impact.json');
+    if (existsSync(impactPath)) {
+      try {
+        const impact = JSON.parse(readFileSync(impactPath, 'utf8'));
+        if (impact.base) return { base: impact.base, source: 'plan impact' };
+      } catch {
+        // A corrupt impact record falls through to the repository base.
+      }
+    }
+  }
+  const mergeBase = git(root, ['merge-base', 'HEAD', 'origin/main']);
+  return { base: mergeBase ?? 'HEAD', source: mergeBase ? 'merge-base' : 'fallback HEAD' };
+}

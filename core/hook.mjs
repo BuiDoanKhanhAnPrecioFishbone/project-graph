@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readGraphConfig } from './config.mjs';
+import { baseFor } from './base.mjs';
 
 function graphRoot(start) {
   let current = resolve(start);
@@ -19,21 +20,6 @@ function graphRoot(start) {
 function git(root, args) {
   const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
   return result.status === 0 ? result.stdout.trim() : null;
-}
-
-function baseFor(root, active) {
-  if (active?.id) {
-    const impactPath = join(root, '.graph', 'plans', active.id, 'impact.json');
-    if (existsSync(impactPath)) {
-      try {
-        const impact = JSON.parse(readFileSync(impactPath, 'utf8'));
-        if (impact.base) return impact.base;
-      } catch {
-        return null;
-      }
-    }
-  }
-  return git(root, ['merge-base', 'HEAD', 'origin/main']) ?? 'HEAD';
 }
 
 export async function hookMain() {
@@ -51,7 +37,7 @@ export async function hookMain() {
   if (existsSync(activePath)) {
     try { active = JSON.parse(readFileSync(activePath, 'utf8')); } catch { active = null; }
   }
-  const base = baseFor(root, active);
+  const base = baseFor(root, { active }).base;
   const head = git(root, ['rev-parse', 'HEAD']);
   const dirty = git(root, ['status', '--porcelain']);
   if (!dirty && head && git(root, ['rev-parse', base]) === head) return 0;
