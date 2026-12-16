@@ -8,7 +8,7 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'ts';
-export const version = '8';
+export const version = '9';
 export const extensions = ['.ts', '.tsx', '.js', '.mjs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
@@ -43,7 +43,7 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
   const result = typeSymbols(rel, raw, safe);
   for (const fn of idx.functions) {
     const escapedName = fn.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const declaration = new RegExp(`(?:^|\\n)\\s*(?:export\\s+)?(?:async\\s+)?(?:function\\s+${escapedName}\\b|const\\s+${escapedName}\\s*=)`).exec(raw);
+    const declaration = new RegExp(`(?:^|\\n)\\s*(?:export\\s+(?:default\\s+)?)?(?:async\\s+)?(?:function\\s+${escapedName}\\b|const\\s+${escapedName}\\s*=)`).exec(raw);
     const declarationOffset = declaration ? declaration.index + declaration[0].lastIndexOf(fn.name) : fn.body?.[0] ?? 0;
     const startLine = lineAt(raw, declarationOffset);
     const definition = lines[startLine - 1] ?? '';
@@ -136,7 +136,7 @@ export function indexTs(rel, raw) {
   }
 
   const functions = [];
-  for (const m of code.matchAll(/(?:^|\n)\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*(?:<[^>\n]*>)?\s*\(/g)) {
+  for (const m of code.matchAll(/(?:^|\n)\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*(?:<[^>\n]*>)?\s*\(/g)) {
     const open = m.index + m[0].length - 1;
     const close = F.parenMatch[open];
     if (close < 0) continue;
