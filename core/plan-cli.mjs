@@ -67,13 +67,13 @@ function actualAnchorList(result) {
   return [...(result.surface ?? []), ...(result.internal ?? [])].map((node) => node.anchor);
 }
 
-function prediction(planned, actual) {
+function prediction(planned, actual, matches = (left, right) => left === right) {
   const expected = new Set(planned ?? []);
   const observed = new Set(actual ?? []);
   return {
-    hit: [...expected].filter((item) => observed.has(item)),
-    missed: [...expected].filter((item) => !observed.has(item)),
-    extra: [...observed].filter((item) => !expected.has(item)),
+    hit: [...expected].filter((item) => [...observed].some(candidate => matches(candidate, item))),
+    missed: [...expected].filter((item) => ![...observed].some(candidate => matches(candidate, item))),
+    extra: [...observed].filter((item) => ![...expected].some(candidate => matches(candidate, item))),
   };
 }
 

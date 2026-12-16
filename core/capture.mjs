@@ -6,7 +6,7 @@ import { runCheck } from './check.mjs';
 import { createLocalEngine } from './engine-local.mjs';
 import { readGraphConfig } from './config.mjs';
 import { actualAnchorList, git, prediction } from './plan-cli.mjs';
-import { planAnchors, planHash, readPlan, planStep } from './plan.mjs';
+import { anchorMatches, planAnchors, planHash, readPlan, planStep } from './plan.mjs';
 
 function writeJson(path, value) {
   mkdirSync(dirname(path), { recursive: true });
@@ -42,7 +42,7 @@ export async function captureStep(root, id, stepNumber, base, forceReason, solut
   const planned = planAnchors(plan, step.n);
   const actual = actualAnchorList(result);
   const plannedAnchorList = [...new Set([...planned.add, ...planned.modify, ...planned.remove])];
-  const actualDiff = prediction(plannedAnchorList, actual);
+  const actualDiff = prediction(plannedAnchorList, actual, anchorMatches);
   const flowPrediction = prediction(plannedFlows(impact ?? {}), actualFlows(result));
   const currentHead = git(root, ['rev-parse', 'HEAD']);
   const dirtyTree = Boolean(git(root, ['status', '--porcelain']));
@@ -53,9 +53,10 @@ export async function captureStep(root, id, stepNumber, base, forceReason, solut
     base: baseSha, head: headSha, baseSha, headSha,
     dirty: dirtyTree, dirtyTree,
     checkExitCode: result.exitCode, checkExit: result.exitCode, checkSeconds: result.durationSeconds,
-    planned: result.planActual ?? [], actual: actual.map((anchor) => ({ anchor })),
+    planned: (result.planActual ?? []).map(compactNode),
+    actual: actual.map((anchor) => ({ anchor })),
     plannedAnchors: plannedAnchorList, actualAnchors: actual,
-    plannedNotDone: result.planMissing ?? [],
+    plannedNotDone: (result.planMissing ?? []).map(compactNode),
     warnings: result.warnings ?? [], twinWarnings: (result.warnings ?? []).filter((item) => item.startsWith('twin ')),
     duplicateWarnings: (result.warnings ?? []).filter((item) => item.startsWith('dup ')),
     callerWarnings: (result.warnings ?? []).filter((item) => item.startsWith('caller ')),
@@ -75,6 +76,20 @@ export async function captureStep(root, id, stepNumber, base, forceReason, solut
     const solution = JSON.parse(readFileSync(solutionPath, 'utf8'));
     solution.evidence = [...new Set([...(solution.evidence ?? []), relative(root, stepPath).replaceAll('\\', '/')])];
     writeJson(solutionPath, solution);
+  }
+
+  function compactNode(node) {
+    return {
+      anchor: node.anchor,
+      kind: node.kind,
+      filePath: node.filePath,
+      startLine: node.startLine,
+      endLine: node.endLine,
+      change: node.change,
+      status: node.status,
+      plannedAnchor: node.plannedAnchor,
+      similarity: node.similarity,
+    };
   }
   process.stdout.write(`capture ${id} step ${step.n}: ${stepPath}\n`);
   return result.exitCode;

@@ -12,6 +12,7 @@ function anchorMatches(actual, planned) {
     return aRoute[1].toLowerCase() === pRoute[1].toLowerCase() &&
       new RegExp(`^/${path}/?$`, 'i').test(aRoute[2]);
   }
+
   return actual === planned;
 }
 
@@ -102,3 +103,5 @@ export function jaccard(left, right) {
   if (!union) return 0;
   return [...a].filter((token) => b.has(token)).length / union;
 }
+
+export { anchorMatches };

@@ -19,12 +19,16 @@ export async function runCheck(options = {}) {
   const started = Date.now();
   try {
     const config = options.config ?? readGraphConfig(root);
-    const diff = options.diff ?? collectDiff(root, options.base ?? 'HEAD', config);
+    const baseChoice = baseFor(root, {
+      base: options.base ?? null,
+      planId: options.planId ?? null,
+    });
+    const diff = options.diff ?? collectDiff(root, baseChoice.base, config);
     const engine = options.engine ?? config.engine ?? 'local';
     if (engine === 'gitnexus') {
       return {
-        base: options.base ?? 'HEAD',
-        baseSource: options.baseSource,
+        base: baseChoice.base,
+        baseSource: baseChoice.source,
         surface: [], internal: [], counts: { added: 0, modified: 0 },
         planActual: [], planMissing: [], warnings: [], infos: [], violations: [],
         anchorTotal: 0, anchorResolved: 0, exitCode: 2, engine,
@@ -137,7 +141,7 @@ export async function runCheck(options = {}) {
     for (const node of [...surface, ...internal]) addCallers(node);
     const pluginReports = await runPlugins({
       root,
-      base: options.base ?? 'HEAD',
+      base: baseChoice.base,
       diff,
       changed: diff.changedFiles,
       changedSymbols: changed,
@@ -165,8 +169,8 @@ export async function runCheck(options = {}) {
     const anchorTotal = (twins.groups ?? []).reduce((n, group) => n + (group.members ?? []).length, 0);
     const anchorResolved = anchorTotal - twinResult.violations.length;
     const result = {
-      base: options.base ?? 'HEAD',
-      baseSource: options.baseSource,
+      base: baseChoice.base,
+      baseSource: baseChoice.source,
       planId: effectivePlanId,
       planStep: effectiveStep,
       planActive: Boolean(activePlan && !options.plan && !options.planId),
@@ -199,15 +203,14 @@ export async function runCheck(options = {}) {
       mkdirSync(outDir, { recursive: true });
       writeFileSync(join(outDir, 'check.json'), `${JSON.stringify(result, null, 2)}\n`);
       if (effectivePlanId && effectiveStep != null) {
-        const stepDir = join(root, '.graph', 'plans', effectivePlanId);
-        mkdirSync(stepDir, { recursive: true });
-        writeFileSync(join(stepDir, `step-${effectiveStep}.check.json`), `${JSON.stringify(result, null, 2)}\n`);
+        writeFileSync(join(outDir, `step-${effectiveStep}.check.json`), `${JSON.stringify(result, null, 2)}\n`);
       }
     }
     return result;
   } catch (error) {
     return {
       base: options.base ?? 'HEAD',
+      baseSource: options.base ? 'explicit' : undefined,
       surface: [],
       internal: [],
       counts: { added: 0, modified: 0 },
@@ -245,11 +248,6 @@ function parseArgs(argv) {
 export async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   if (args.root) args.root = resolve(args.root);
-  if (!args.base) {
-    const selected = baseFor(args.root ?? process.cwd(), { planId: args.planId });
-    args.base = selected.base;
-    args.baseSource = selected.source;
-  } else args.baseSource = 'explicit';
   const result = await runCheck(args);
   process.stdout.write(args.json ? `${JSON.stringify(result, null, 2)}\n` : `${result.summary}\n`);
   return result.exitCode;
