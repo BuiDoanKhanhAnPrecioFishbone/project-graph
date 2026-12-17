@@ -78,6 +78,79 @@ function matchingCloseParen(safe, open) {
   return -1;
 }
 
+function matchingCloseAngle(text, open) {
+  let depth = 0;
+  for (let index = open; index < text.length; index++) {
+    if (text[index] === '<') depth++;
+    else if (text[index] === '>' && text[index - 1] !== '=') {
+      depth--;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+function skipWhitespace(text, start) {
+  let index = start;
+  while (index < text.length && /\s/.test(text[index])) index++;
+  return index;
+}
+
+function hookCallOpen(text, start) {
+  let cursor = skipWhitespace(text, start);
+  const hook = text.slice(cursor).match(/^use[A-Z][\w$]*/)?.[0];
+  if (!hook) return -1;
+  cursor += hook.length;
+  cursor = skipWhitespace(text, cursor);
+  if (text[cursor] === '<') {
+    const genericClose = matchingCloseAngle(text, cursor);
+    if (genericClose < 0) return -1;
+    cursor = skipWhitespace(text, genericClose + 1);
+  }
+  return text[cursor] === '(' ? cursor : -1;
+}
+
+function arrowParameterEnd(text, start) {
+  let cursor = skipWhitespace(text, start);
+  if (text.startsWith('async', cursor) && !/[A-Za-z0-9_$]/.test(text[cursor + 5] ?? '')) {
+    cursor = skipWhitespace(text, cursor + 5);
+  }
+  if (text[cursor] === '(') {
+    const close = matchingCloseParen(text, cursor);
+    return close < 0 ? -1 : close + 1;
+  }
+  const identifier = text.slice(cursor).match(/^[A-Za-z_$][\w$]*/)?.[0];
+  return identifier ? cursor + identifier.length : -1;
+}
+
+function validArrowHead(text, end) {
+  const tail = text.slice(end).trim();
+  return !tail || /^:\s*[\s\S]+$/.test(tail);
+}
+
+function isArrowBinding(text) {
+  const directEnd = arrowParameterEnd(text, 0);
+  if (directEnd >= 0 && validArrowHead(text, directEnd)) return true;
+  const callOpen = hookCallOpen(text, 0);
+  if (callOpen < 0) return false;
+  const callbackEnd = arrowParameterEnd(text, callOpen + 1);
+  return callbackEnd >= 0 && validArrowHead(text, callbackEnd);
+}
+
+function functionExpressionParameterOpen(text) {
+  let cursor = skipWhitespace(text, 0);
+  if (text.startsWith('async', cursor) && !/[A-Za-z0-9_$]/.test(text[cursor + 5] ?? '')) {
+    cursor = skipWhitespace(text, cursor + 5);
+  }
+  const hookOpen = hookCallOpen(text, cursor);
+  if (hookOpen >= 0) cursor = skipWhitespace(text, hookOpen + 1);
+  if (!text.startsWith('function', cursor) || /[A-Za-z0-9_$]/.test(text[cursor + 8] ?? '')) return -1;
+  cursor = skipWhitespace(text, cursor + 8);
+  const name = text.slice(cursor).match(/^[A-Za-z_$][\w$]*/)?.[0];
+  if (name) cursor = skipWhitespace(text, cursor + name.length);
+  return text[cursor] === '(' ? cursor : -1;
+}
+
 function functionBodyOpen(code, F, close) {
   let cursor = close + 1;
   while (cursor < F.n && code[cursor] !== '{' && code[cursor] !== ';') cursor++;
@@ -522,9 +595,9 @@ export function indexTs(rel, raw) {
     if (F.depth[nameOffset] !== 0) nestedNames.push(m[1]);
     const after = m.index + m[0].length;
     const binding = code.slice(after);
-    const functionExpression = /^(?:use[A-Z][\w$]*\s*\(\s*)?(?:async\s+)?function(?:\s+[A-Za-z_$][\w$]*)?\s*\(/.exec(binding);
-    if (functionExpression) {
-      const open = after + functionExpression[0].lastIndexOf('(');
+    const functionExpressionOpen = functionExpressionParameterOpen(binding);
+    if (functionExpressionOpen >= 0) {
+      const open = after + functionExpressionOpen;
       const close = F.parenMatch[open];
       if (close < 0) continue;
       const bodyOpen = functionBodyOpen(code, F, close);
@@ -540,10 +613,7 @@ export function indexTs(rel, raw) {
     if (arrow < 0 || arrow - after > 400) continue;
     const between = code.slice(after, arrow);
     if (between.includes(';') || /\n\s*(const|let|var|function|export|return)\b/.test(between)) continue;
-    const trimmed = between.trim();
-    const directArrow = /^(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::[\s\S]+)?$/.test(trimmed);
-    const hookArrow = /^use[A-Z][\w$]*\s*\(\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::[\s\S]+)?$/.test(trimmed);
-    if (!directArrow && !hookArrow) continue;
+    if (!isArrowBinding(between)) continue;
     let b = arrow + 2;
     while (b < F.n && /\s/.test(code[b])) b++;
     let span;

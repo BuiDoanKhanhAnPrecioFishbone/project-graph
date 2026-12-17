@@ -3023,6 +3023,16 @@ test('phase 4 correction: hook-wrapped arrows and functions are nested symbols',
   assert.equal(symbols.find((symbol) => symbol.name === 'Component').endLine, 20);
 });
 
+test('phase 4 correction: balanced generic hooks and nested direct arrow parameters are symbols', async () => {
+  const source = await readFile(join(PRODUCT_ROOT, 'test', 'fixtures', 'js-stack', 'part-b', 'generic-hooks.tsx'), 'utf8');
+  const symbols = tsSymbols('generic-hooks.tsx', source);
+  const names = symbols.filter((symbol) => symbol.kind === 'Function').map((symbol) => symbol.name);
+  assert.ok(names.includes('memoized'));
+  assert.ok(names.includes('label'));
+  assert.ok(names.includes('get'));
+  assert.equal(names.includes('ref'), false);
+});
+
 test('skill: pg checks are scoped to this task and changed files', async () => {
   const skill = await readFile(join(PRODUCT_ROOT, 'skill', 'SKILL.md'), 'utf8');
   assert.match(skill, /resolve only findings on your own task's plan and on the\s+files your task changed/);
