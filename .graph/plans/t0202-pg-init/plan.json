@@ -29,6 +29,21 @@
         ],
         "remove": []
       }
+    },
+    {
+      "n": 3,
+      "delta": {
+        "add": [],
+        "modify": [
+          "core/init.mjs#detectStacks",
+          "core/init.mjs#formatInitSummary",
+          "test/pg.test.mjs#init: detects .NET and the xunit test project folder"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "core/config.mjs#matchesGlob"
+      ]
     }
   ]
 }

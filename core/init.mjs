@@ -72,6 +72,29 @@ function addStack(stacks, id, evidence) {
   stacks.get(id).push(evidence);
 }
 
+function generatedDupExcludes(walked) {
+  const generated = new Map();
+  const add = (pattern, evidence) => {
+    if (!generated.has(pattern)) generated.set(pattern, []);
+    generated.get(pattern).push(evidence);
+  };
+  const generatedFileGlobs = ['**/*.g.cs', '**/*.generated.*', '**/*.Designer.cs'];
+  for (const file of walked.files) {
+    const fileName = file.slice(file.lastIndexOf('/') + 1);
+    const directory = file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '';
+    if (generatedFileGlobs.some((glob) => matchesGlob(file, [glob]))) {
+      add(directory ? `${directory}/**` : file, file);
+    }
+    if (fileName.match(/(?:\.Designer\.cs|ModelSnapshot\.cs)$/i)) {
+      const migrations = file.split('/').slice(0, -1).map((part, index, parts) =>
+        ({ part, path: parts.slice(0, index + 1).join('/') }))
+        .find(({ part }) => part.toLowerCase() === 'migrations');
+      if (migrations) add(`${migrations.path}/**`, `${migrations.path} contains ${file}`);
+    }
+  }
+  return [...generated].map(([pattern, evidence]) => ({ pattern, evidence }));
+}
+
 export function detectStacks(root) {
   const walked = walk(root);
   const files = repositoryFiles(root, walked);
@@ -128,6 +151,7 @@ export function detectStacks(root) {
     ...(isDotnet ? ['**/bin/**', '**/obj/**'] : []),
     '**/*.min.js',
   ])];
+  const generatedExcludes = generatedDupExcludes(walked);
 
   const testGlobs = [];
   const hasTestStack = hasNodeTests || ['vitest', 'jest', '@playwright/test'].some((id) => stacks.has(id)) ||
@@ -159,6 +183,7 @@ export function detectStacks(root) {
       bodyThreshold: 0.75,
       shapeThreshold: 0.9,
       nameBodyThreshold: 0.45,
+      exclude: generatedExcludes.map(({ pattern }) => pattern),
     },
     plugins: [],
     repo: basename(resolve(root)),
@@ -170,6 +195,7 @@ export function detectStacks(root) {
     codeFiles,
     packageFiles: packages.map(({ path }) => path),
     testProjectDirs,
+    generatedExcludes,
   };
 }
 
@@ -212,6 +238,9 @@ export function formatInitSummary({ root, detection, indexStats, symbols, graph,
     `pg init · ${root} · ${(durationMs / 1000).toFixed(1)} s`,
     `indexed: ${indexStats.files} files (${indexStats.parsed} parsed, ${indexStats.cached} cached) · ${symbols.length} symbols · ${symbols.filter((symbol) => symbol.kind === 'Route').length} routes · ${(graph.edges ?? []).filter((edge) => edge.kind === 'CALLS').length} call edges`,
     `stacks: ${detection.stacks.length ? detection.stacks.map((stack) => `${stack.id} [${stack.evidence.join('; ')}]`).join(', ') : 'none detected'}`,
+    `generated dup excludes: ${detection.generatedExcludes.length
+      ? detection.generatedExcludes.map(({ pattern, evidence }) => `${pattern} [${evidence.join('; ')}]`).join(', ')
+      : 'none'}`,
     'top duplicates:',
   ];
   lines.push(...duplicates.slice(0, 5).map(formatDuplicateSummary));

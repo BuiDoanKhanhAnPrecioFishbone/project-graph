@@ -1879,6 +1879,16 @@ test('init: detects .NET and the xunit test project folder', () => {
   assert.ok(result.config.exclude.includes('**/bin/**'));
   assert.ok(result.config.exclude.includes('**/obj/**'));
   assert.ok(result.config.testGlobs.includes('tests/Example.Tests/**'));
+  assert.ok(result.config.dup.exclude.includes('src/Migrations/**'));
+  assert.ok(result.generatedExcludes.some(({ pattern, evidence }) =>
+    pattern === 'src/Migrations/**' && evidence.some((item) => item.includes('ModelSnapshot.cs'))));
+});
+
+test('init: omits test globs that match no files', () => {
+  const result = detectStacks(join(PRODUCT_ROOT, 'test', 'fixtures', 'init-no-tests'));
+  assert.ok(result.stacks.some((stack) => stack.id === 'vitest'));
+  assert.equal(result.config.testGlobs.includes('**/__tests__/**'), false);
+  assert.equal(result.config.testGlobs.includes('**/*.spec.*'), false);
 });
 
 test('init: dry-run writes nothing and existing graph requires force', async () => {
@@ -1916,6 +1926,16 @@ test('init: writes config and summary with stack evidence and graph counts', asy
     assert.match(result.summary, /indexed: \d+ files .* symbols .* routes .* call edges/);
     assert.match(result.summary, /react .*react from package\.json/);
     assert.match(result.summary, /pg plan impact/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('init: summary lists generated duplicate exclusions with evidence', async () => {
+  const root = await initFixture('init-dotnet-xunit');
+  try {
+    const result = await initProject({ root });
+    assert.match(result.summary, /generated dup excludes: src\/Migrations\/\*\* \[.*ModelSnapshot\.cs.*\]/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
