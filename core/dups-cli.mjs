@@ -6,10 +6,11 @@ import { auditDuplicates } from './dups.mjs';
 import { fileURLToPath } from 'node:url';
 
 function parseArgs(argv) {
-  const args = { top: 30, minBody: 0 };
+  const args = { top: 30, minBody: 0, includeTwins: false };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--top') args.top = Number(argv[++i]);
     else if (argv[i] === '--min-body') args.minBody = Number(argv[++i]);
+    else if (argv[i] === '--include-twins') args.includeTwins = true;
     else if (argv[i] === '--root') args.root = argv[++i];
     else throw new Error(`unknown argument ${argv[i]}`);
   }
@@ -23,10 +24,11 @@ export async function runAudit(options = {}) {
   const started = Date.now();
   const symbols = await engine.allSymbols();
   const twins = options.twins ?? readJsonIfPresent(`${root}/.graph/twins.json`, { groups: [], distinct: [] });
-  const pairs = auditDuplicates(symbols, config, twins, options.minBody ?? 0);
+  const pairs = auditDuplicates(symbols, config, twins, options.minBody ?? 0, options.includeTwins === true);
   return {
     symbols: symbols.filter((symbol) => symbol.kind === 'Function' || symbol.kind === 'Method').length,
     pairs,
+    hiddenTwinPairs: pairs.hiddenTwinPairs ?? 0,
     durationMs: Date.now() - started,
   };
 }
@@ -37,6 +39,7 @@ export async function main(argv = process.argv.slice(2)) {
   const shown = result.pairs.slice(0, args.top);
   process.stdout.write(`symbols: ${result.symbols}\n`);
   process.stdout.write(`compared pairs: ${result.pairs.length}\n`);
+  process.stdout.write(`hidden twin pairs: ${result.hiddenTwinPairs}\n`);
   for (const pair of shown) {
     if (pair.shapeOnly) {
       process.stdout.write(`? dup ${pair.left} ~ ${pair.right} (same shape ${pair.shape.toFixed(2)}, names differ.)\n`);

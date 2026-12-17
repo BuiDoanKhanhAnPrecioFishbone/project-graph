@@ -1,5 +1,6 @@
 import { symbolAnchor } from './delta.mjs';
 import { matchesGlob } from './config.mjs';
+import { areTwinAnchors, twinGroupForAnchor } from './twins.mjs';
 
 const DEFAULTS = { minLines: 4, bodyThreshold: 0.75, shapeThreshold: 0.9, nameBodyThreshold: 0.45 };
 const PREFIX = /^(get|fetch|load|read|use|compute|count|build|to|is|has)/i;
@@ -43,7 +44,7 @@ function isDistinct(a, b, twins) {
 }
 
 function twinGroup(anchorValue, twins) {
-  return (twins.groups ?? []).find((group) => (group.members ?? []).includes(anchorValue));
+  return twinGroupForAnchor(anchorValue, twins);
 }
 
 function eligible(symbol, config, exclude) {
@@ -100,7 +101,7 @@ export function findDuplicates(changed, all, config = {}, twins = { groups: [], 
       if (!match) continue;
       const group = twinGroup(anchor(other), twins);
       const currentGroup = twinGroup(currentAnchor, twins);
-      if (group && currentGroup?.id === group.id) continue;
+      if (areTwinAnchors(currentAnchor, anchor(other), twins)) continue;
       const suggestGroup = group && currentGroup?.id !== group.id;
       candidates.push({
         newAnchor: currentAnchor,
@@ -130,7 +131,7 @@ export function findDuplicates(changed, all, config = {}, twins = { groups: [], 
   return [...byNew.values()].flatMap((items) => items.sort((a, b) => b.body - a.body).slice(0, 3));
 }
 
-export function auditDuplicates(all, config = {}, twins = { groups: [], distinct: [] }, minBody = 0) {
+export function auditDuplicates(all, config = {}, twins = { groups: [], distinct: [] }, minBody = 0, includeTwins = false) {
   const dup = { ...DEFAULTS, ...(config.dup ?? {}) };
   const symbols = all.filter((symbol) => eligible(symbol, config, [...(config.exclude ?? []), ...(dup.exclude ?? [])]));
   const tokenOwners = new Map();
@@ -152,7 +153,7 @@ export function auditDuplicates(all, config = {}, twins = { groups: [], distinct
     const symbolGroup = twinGroup(anchor(symbol), twins);
     if (symbolGroup) {
       for (const other of symbols) {
-        if (other !== symbol && twinGroup(anchor(other), twins)?.id === symbolGroup.id) candidates.add(other);
+        if (other !== symbol && areTwinAnchors(anchor(symbol), anchor(other), twins)) candidates.add(other);
       }
     }
     for (const other of candidates) {
@@ -160,7 +161,7 @@ export function auditDuplicates(all, config = {}, twins = { groups: [], distinct
       const key = [anchor(symbol), anchor(other)].sort().join('|');
       if (seen.has(key)) continue;
       seen.add(key);
-      const sameTwin = symbolGroup?.id && twinGroup(anchor(other), twins)?.id === symbolGroup.id;
+      const sameTwin = areTwinAnchors(anchor(symbol), anchor(other), twins);
       const match = candidate(symbol, other, dup);
       const effective = match ?? (sameTwin ? {
         body: jaccard(symbol.bodyTokens, other.bodyTokens),
@@ -169,6 +170,10 @@ export function auditDuplicates(all, config = {}, twins = { groups: [], distinct
         shapeOnly: false,
       } : null);
       if (!effective || (!sameTwin && effective.body < minBody)) continue;
+      if (sameTwin && !includeTwins) {
+        pairs.hiddenTwinPairs = (pairs.hiddenTwinPairs ?? 0) + 1;
+        continue;
+      }
       const pair = {
         left: anchor(symbol),
         right: anchor(other),
@@ -187,6 +192,7 @@ export function auditDuplicates(all, config = {}, twins = { groups: [], distinct
       pairs.push(pair);
     }
   }
+  pairs.hiddenTwinPairs ??= 0;
   return pairs.sort((a, b) => (a.twin ? -1 : 0) - (b.twin ? -1 : 0) || b.body - a.body);
 }
 

@@ -4,13 +4,36 @@ import { join } from 'node:path';
 
 const routePattern = /^([a-z]+)\s+(.+)$/i;
 
+function escapeRegex(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function routePathRegex(path) {
+  const raw = String(path ?? '');
+  if (raw === '*') return /^.*\/?$/i;
+  const segments = raw.split('/').filter(Boolean);
+  let pattern = '^';
+  for (const segment of segments) {
+    if (segment === '*') {
+      pattern += '(?:/.*)?';
+      continue;
+    }
+    const optional = segment.endsWith('?') && segment.length > 1;
+    const token = optional ? segment.slice(0, -1) : segment;
+    const parameter = (token.startsWith(':') && token.length > 1) ||
+      (token.startsWith('{') && token.endsWith('}') && token.length > 2);
+    const value = parameter ? '[^/]+' : escapeRegex(token);
+    pattern += optional ? `(?:/${value})?` : `/${value}`;
+  }
+  return new RegExp(`${pattern}/?$`, 'i');
+}
+
 function anchorMatches(actual, planned) {
   const aRoute = routePattern.exec(actual);
   const pRoute = routePattern.exec(planned);
   if (aRoute && pRoute) {
-    const path = pRoute[2].split('/').filter(Boolean).map((s) => s.startsWith('{') ? '[^/]+' : s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('/');
     return aRoute[1].toLowerCase() === pRoute[1].toLowerCase() &&
-      new RegExp(`^/${path}/?$`, 'i').test(aRoute[2]);
+      routePathRegex(pRoute[2]).test(aRoute[2]);
   }
 
   return actual === planned;

@@ -1,0 +1,35 @@
+{
+  "id": "t0203-correction-1",
+  "goal": "Fix wildcard routes, mirror twins, and hidden twin duplicate pairs",
+  "steps": [
+    {
+      "n": 1,
+      "delta": {
+        "add": [
+          "core/twins.mjs#mirrorCounterparts",
+          "core/twins.mjs#twinGroupForAnchor",
+          "core/twins.mjs#areTwinAnchors"
+        ],
+        "modify": [
+          "core/plan.mjs#anchorMatches",
+          "core/engine-local.mjs#routeMatches",
+          "core/delta.mjs#surfaceNode",
+          "core/twins.mjs#compareTwins",
+          "core/dups.mjs#auditDuplicates",
+          "core/dups.mjs#findDuplicates",
+          "core/dups-cli.mjs#runAudit",
+          "core/dups-cli.mjs#main",
+          "bin/pg.mjs#usage",
+          "core/init.mjs#formatInitSummary",
+          "core/init.mjs#initProject"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "core/plan.mjs#anchorMatches",
+        "core/twins.mjs#compareTwins",
+        "core/dups.mjs#auditDuplicates"
+      ]
+    }
+  ]
+}

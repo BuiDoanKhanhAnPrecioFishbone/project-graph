@@ -42,8 +42,25 @@ function routeMatches(route, method, path) {
   if (!['any', '*', method.toLowerCase()].includes(String(route.method).toLowerCase())) return false;
   const actual = route.name.split('/').filter(Boolean);
   const planned = path.split('/').filter(Boolean);
-  return actual.length === planned.length &&
-    actual.every((part, index) => part.startsWith('{') || part.toLowerCase() === planned[index].toLowerCase());
+  const matches = (actualIndex, plannedIndex) => {
+    if (plannedIndex >= planned.length) return actualIndex >= actual.length;
+    const plannedPart = planned[plannedIndex];
+    if (plannedPart === '*') return true;
+    const optional = plannedPart.endsWith('?') && plannedPart.length > 1;
+    const token = optional ? plannedPart.slice(0, -1) : plannedPart;
+    const parameter = (token.startsWith(':') && token.length > 1) ||
+      (token.startsWith('{') && token.endsWith('}') && token.length > 2);
+    if (actualIndex < actual.length) {
+      const actualPart = actual[actualIndex];
+      const actualParameter = (actualPart.startsWith(':') && actualPart.length > 1) ||
+        (actualPart.startsWith('{') && actualPart.endsWith('}') && actualPart.length > 2);
+      const matchesPart = actualPart === '*' || parameter || actualParameter ||
+        actualPart.toLowerCase() === token.toLowerCase();
+      if (matchesPart && matches(actualIndex + 1, plannedIndex + 1)) return true;
+    }
+    return optional && matches(actualIndex, plannedIndex + 1);
+  };
+  return matches(0, 0);
 }
 
 export function createLocalEngine({ root = process.cwd(), config = {}, plugins = DEFAULT_PLUGINS, sanitizeFn } = {}) {

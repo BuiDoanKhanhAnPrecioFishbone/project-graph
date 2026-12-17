@@ -47,8 +47,12 @@ the default `check --root {root} --base HEAD` command; `{root}` tokens become th
 
 ## `twins.json`
 
-`groups` contains `{ id, policy, members, note }`; policies are `keep-in-sync`, `consolidate`, or
-`intentional-divergence`. `distinct` contains anchor pairs that duplicate scanning must ignore.
+`groups` contains `{ id, policy, members, note }` or a mirror rule
+`{ id, mirror: ["src/locales/en/", "src/locales/sv/"], policy: "keep-in-sync" }`; policies are `keep-in-sync`,
+`consolidate`, or `intentional-divergence`. A mirror rule pairs every symbol under one folder with the same relative
+file and anchor under the other folder and warns `twin <id>: no counterpart for <anchor>` when it is missing.
+`distinct` contains anchor pairs that duplicate scanning must ignore. Duplicate audits hide pairs where both symbols are
+declared twins unless `--include-twins` is passed.
 
 ## `plan.json`
 

@@ -195,6 +195,21 @@ test('plan: route anchor matches with {param} wildcard and case-insensitive meth
   assert.equal(result.actual[0].status, 'planned');
 });
 
+test('plan: React Router wildcards, params, optional segments and regex literals are safe', () => {
+  const cases = [
+    ['ROUTE *', 'ROUTE *'],
+    ['ROUTE /a/:id', 'ROUTE /a/{id}'],
+    ['ROUTE /b/*', 'ROUTE /b/*'],
+    ['ROUTE /literal.+', 'ROUTE /literal.+/[x]?'],
+  ];
+  for (const [actualAnchor, plannedAnchor] of cases) {
+    const result = comparePlan([{ anchor: actualAnchor, change: 'added', kind: 'Route' }], {
+      id: 'p', steps: [{ n: 1, delta: { add: [plannedAnchor] } }],
+    });
+    assert.equal(result.exitCode, 0, `${actualAnchor} should match ${plannedAnchor}`);
+  }
+});
+
 test('plan: --step limits to that step', () => {
   const result = comparePlan([{ anchor: 'a.ts#A', change: 'added', kind: 'Function' }], {
     id: 'p', steps: [
@@ -226,6 +241,34 @@ test('twins: intentional-divergence never warns', async () => {
     groups: [{ id: 'g', policy: 'intentional-divergence', members: ['a.ts#a', 'b.ts#b'] }],
   }, new Set(['a.ts#a']), async () => ({ resolved: true }));
   assert.equal(result.warnings.length, 0);
+});
+
+test('twins: mirror folders pair only the matching relative anchor', async () => {
+  const result = await compareTwins({
+    groups: [{
+      id: 'locales',
+      mirror: ['src/locales/en/', 'src/locales/sv/'],
+      policy: 'keep-in-sync',
+    }],
+  }, new Set(['src/locales/en/nav.js#nav.menu']), async (anchor) => ({
+    resolved: anchor === 'src/locales/sv/nav.js#nav.menu',
+  }));
+  assert.equal(result.exitCode, 1);
+  assert.match(result.warnings[0], /1\/2 changed/);
+  assert.match(result.warnings[0], /src\/locales\/sv\/nav\.js#nav\.menu/);
+  assert.doesNotMatch(result.warnings[0], /nav\.aria/);
+});
+
+test('twins: mirror folders report a missing counterpart', async () => {
+  const result = await compareTwins({
+    groups: [{
+      id: 'locales',
+      mirror: ['src/locales/en/', 'src/locales/sv/'],
+      policy: 'keep-in-sync',
+    }],
+  }, new Set(['src/locales/en/nav.js#nav.menu']), async () => ({ resolved: false }));
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.warnings[0], 'twin locales: no counterpart for src/locales/en/nav.js#nav.menu');
 });
 
 test('twins: an internal (non-exported) member that changed counts and is listed', async () => {
@@ -501,6 +544,24 @@ test('engine: graph.json engine local never calls the removed engine runner', as
 
 const dupSymbol = (name, bodyTokens, extra = {}) => ({
   name, kind: 'Function', filePath: `${name}.ts`, startLine: 1, endLine: 1, lines: 4, bodyTokens, ...extra,
+});
+
+test('dups: declared twin pairs are hidden by default and shown with includeTwins', () => {
+  const twins = {
+    groups: [{ id: 'locales', members: ['en.ts#copy', 'sv.ts#copy'] }],
+    distinct: [],
+  };
+  const symbols = [
+    dupSymbol('copy', ['a', 'b', 'c', 'd'], { filePath: 'en.ts' }),
+    dupSymbol('copy', ['a', 'b', 'c', 'd'], { filePath: 'sv.ts' }),
+  ];
+  const hidden = auditDuplicates(symbols, { dup: { minLines: 4 } }, twins);
+  assert.equal(hidden.length, 0);
+  assert.equal(hidden.hiddenTwinPairs, 1);
+  const included = auditDuplicates(symbols, { dup: { minLines: 4 } }, twins, 0, true);
+  assert.equal(included.length, 1);
+  assert.equal(included[0].twin, 'locales');
+  assert.equal(included.hiddenTwinPairs, 0);
 });
 
 test('dups: a copied body under a new name is a candidate (body >= 0.75)', () => {

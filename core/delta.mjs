@@ -3,6 +3,7 @@ import { matchesGlob } from './config.mjs';
 
 const overlaps = (a, b) => a[0] <= b[1] && b[0] <= a[1];
 const covered = (line, ranges) => ranges.some((r) => line >= r[0] && line <= r[1]);
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export function classifySymbols(symbols, files) {
   const result = [];
@@ -67,7 +68,7 @@ export function surfaceNode(symbol, sources = new Map(), config = {}) {
   const line = sourceLine(sources.get(path), Number(symbol.startLine));
   const extension = extname(path);
   const exported = symbol.cjsExported === true || /^\s*export\b/.test(line) ||
-    new RegExp(`\\bexport\\s*\\{[^}]*\\b${symbol.name}\\b`).test(sources.get(path) ?? '');
+    new RegExp(`\\bexport\\s*\\{[^}]*\\b${escapeRegex(symbol.name)}\\b`).test(sources.get(path) ?? '');
   const publicMember = extension === '.cs' && /^\s*public\b/.test(line);
   const surface = ['Route', 'Class', 'Interface'].includes(symbol.kind) ||
     ((symbol.kind === 'Function' || symbol.kind === 'Method') && (exported || publicMember));

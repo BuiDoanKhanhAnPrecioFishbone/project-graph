@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { basename, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { DEFAULT_CONFIG, matchesGlob } from './config.mjs';
+import { DEFAULT_CONFIG, matchesGlob, readJsonIfPresent } from './config.mjs';
 import { auditDuplicates } from './dups.mjs';
 import { createLocalEngine } from './engine-local.mjs';
 
@@ -247,6 +247,7 @@ export function formatInitSummary({ root, detection, indexStats, symbols, graph,
       ? detection.generatedExcludes.map(({ pattern, evidence }) => `${pattern} [${formatExclusionEvidence(evidence)}]`).join(', ')
       : 'none'}`,
     `graph gitignore: ${graphGitignore.wrote ? 'wrote' : 'kept'} ${graphGitignore.path} (out/)`,
+    `hidden twin pairs: ${duplicates.hiddenTwinPairs ?? 0}`,
     'top duplicates:',
   ];
   lines.push(...duplicates.slice(0, 5).map(formatDuplicateSummary));
@@ -278,7 +279,8 @@ export async function initProject({ root = process.cwd(), dryRun = false, force 
   const indexStats = await engine.index();
   const symbols = [...engine.facts.values()].flatMap((facts) => facts.symbols ?? []);
   const graph = await engine.projectGraph();
-  const duplicates = auditDuplicates(symbols, detection.config);
+  const twins = readJsonIfPresent(join(resolvedRoot, '.graph', 'twins.json'), { groups: [], distinct: [] });
+  const duplicates = auditDuplicates(symbols, detection.config, twins);
   const result = {
     root: resolvedRoot,
     detection,

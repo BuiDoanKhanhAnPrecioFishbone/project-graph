@@ -50,7 +50,7 @@ Node 24 or later, no dependencies. In a clone of this repo run `npm link` to get
 ```
 pg init [--root DIR] [--dry-run] [--force]                create a stack-aware starter `.graph/`
 pg check [--base REF] [--plan ID] [--step N] [--json]   after each step: the graph delta against the plan
-pg dups [--top N]                                        audit the whole project for near-duplicate functions
+pg dups [--top N] [--include-twins]                      audit near-duplicate functions; include declared twins
 pg probe [--verbose] [--only P1,P3]                      run the project's probes on a throwaway clone
 pg callers <anchor> [--depth N] [--json]                 show callers up to depth 3
 pg sample [--seed N] [--n K]                             random call edges with their source line, to check by hand

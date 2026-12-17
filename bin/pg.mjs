@@ -19,7 +19,7 @@ export function usage() {
     'Usage: pg <init|check|dups|callers|probe|sample|plan|capture|hook|view|view-probe> [options]',
     '  pg init [--root DIR] [--dry-run] [--force]',
     '  pg check [--root DIR] [--base REF] [--plan ID] [--step N] [--json]',
-    '  pg dups [--root DIR] [--top N] [--min-body X]',
+    '  pg dups [--root DIR] [--top N] [--min-body X] [--include-twins]',
     '  pg probe [--root DIR] [--verbose] [--only P1,P3]',
     '  pg sample [--root DIR] [--seed N] [--n K] [--via KIND]',
     '  pg callers <anchor> [--depth N] [--root DIR] [--json]',
