@@ -2,6 +2,12 @@
 
 Projects keep graph data in `.graph/`.
 
+## `pg init`
+
+Run `pg init [--root DIR]` in a repository to detect its source stacks without network access, create `.graph/graph.json`, add starter probes and documentation, and print the next graph commands. Use `--dry-run` to print the proposed configuration without writing files. Existing configurations are protected; pass `--force` to replace one deliberately.
+
+Detection reads package manifests up to three directories deep, tracked source extensions, and `.sln`/`.csproj` files. It reports package evidence for each detected stack, adds only matching test globs, excludes existing build output, and indexes the project once for a file/symbol/route/edge summary.
+
 ## `graph.json`
 
 - `engine`: must be `local`; the removed `gitnexus` value exits with an explicit error.
@@ -11,6 +17,7 @@ Projects keep graph data in `.graph/`.
 - `testGlobs`: files whose symbols are internal.
 - `dup`: `minLines`, `bodyThreshold`, `nameBodyThreshold`, and optional `exclude` patterns.
 - `plugins`: objects with `id`, `module`, and `when`; modules export `run(...)`.
+- `repo`: the initialized repository folder name.
 - `hook`: optional Stop-hook settings. `stop` is `"warnings"` by default and may be `"violations"`; `timeoutSeconds` defaults to 90. The hook reads `cwd` and `stop_hook_active`, runs the active plan when present, and never blocks malformed input, a missing `.graph/`, a clean tree at its base, a timeout, or a tool error.
 
 The local engine indexes each file into `{ symbols, imports, callSites }` facts. It stores SHA-1 hashes and plugin

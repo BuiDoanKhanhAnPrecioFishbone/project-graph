@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -30,6 +30,7 @@ import { planMain } from '../core/plan-cli.mjs';
 import { baseFor } from '../core/base.mjs';
 import { buildBlocks, buildReviewItems, parseArgs as parseViewArgs, parseViewPatch, placedLineCount, renderViewHtml, renderViewMarkdown } from '../core/view.mjs';
 import { facts as tsFacts, symbols as tsSymbols } from '../plugins/lang-ts/index.mjs';
+import { detectStacks, initProject } from '../core/init.mjs';
 
 const PRODUCT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const FAKE_ROOT = mkdtempSync(join(tmpdir(), 'graph-fake-root-'));
@@ -1840,6 +1841,84 @@ test('plan new: writes a skeleton and refuses to overwrite', async () => {
     assert.equal(plan.steps[0].n, 1);
     await assert.rejects(() => planMain(['new', 'new-plan', '--goal', 'again', '--root', root]), /already exists/);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+async function initFixture(name) {
+  const root = await mkdtemp(join(tmpdir(), 'graph-init-'));
+  await cp(join(PRODUCT_ROOT, 'test', 'fixtures', name), root, { recursive: true });
+  return root;
+}
+
+test('init: detects React, Vite, Azure Functions, node test, extensions and output excludes', async () => {
+  const root = join(PRODUCT_ROOT, 'test', 'fixtures', 'init-react-functions');
+  const result = detectStacks(root);
+  assert.deepEqual(new Set(result.stacks.map((stack) => stack.id)), new Set(['react', 'vite', '@azure/functions', 'node --test', 'express']));
+  assert.deepEqual(result.config.codeExtensions.sort(), ['.js', '.jsx']);
+  assert.ok(result.config.exclude.includes('dist/**'));
+  assert.ok(result.config.exclude.includes('public/**'));
+  assert.ok(result.config.testGlobs.includes('**/*.test.*'));
+  assert.ok(result.config.testGlobs.includes('**/test/**'));
+});
+
+test('init: detects Next page globs and Vitest test globs', async () => {
+  const result = detectStacks(join(PRODUCT_ROOT, 'test', 'fixtures', 'init-next-vitest'));
+  assert.ok(result.stacks.some((stack) => stack.id === 'next'));
+  assert.ok(result.stacks.some((stack) => stack.id === 'vitest'));
+  assert.ok(result.config.pageGlobs.includes('**/app/**/page.tsx'));
+  assert.ok(result.config.pageGlobs.includes('**/app/**/page.jsx'));
+  assert.ok(result.config.pageGlobs.includes('src/pages/**'));
+  assert.ok(result.config.testGlobs.includes('**/*.spec.*'));
+  assert.ok(result.config.testGlobs.includes('**/tests/**'));
+});
+
+test('init: detects .NET and the xunit test project folder', () => {
+  const result = detectStacks(join(PRODUCT_ROOT, 'test', 'fixtures', 'init-dotnet-xunit'));
+  assert.ok(result.stacks.some((stack) => stack.id === '.NET'));
+  assert.ok(result.stacks.some((stack) => stack.id === 'xunit' && stack.evidence.some((item) => item.includes('Example.Tests.csproj'))));
+  assert.deepEqual(result.config.codeExtensions, ['.cs']);
+  assert.ok(result.config.exclude.includes('**/bin/**'));
+  assert.ok(result.config.exclude.includes('**/obj/**'));
+  assert.ok(result.config.testGlobs.includes('tests/Example.Tests/**'));
+});
+
+test('init: dry-run writes nothing and existing graph requires force', async () => {
+  const dryRoot = await initFixture('init-react-functions');
+  try {
+    const dry = await initProject({ root: dryRoot, dryRun: true });
+    assert.equal(dry.dryRun, true);
+    assert.equal(existsSync(join(dryRoot, '.graph')), false);
+    assert.equal(existsSync(join(dryRoot, '.gitignore')), false);
+
+    const existingRoot = await initFixture('init-react-functions');
+    await mkdir(join(existingRoot, '.graph'), { recursive: true });
+    const graphPath = join(existingRoot, '.graph', 'graph.json');
+    await writeFile(graphPath, '{"keep":true}\n');
+    const before = await readFile(graphPath, 'utf8');
+    const proposed = await initProject({ root: existingRoot, dryRun: true });
+    assert.equal(proposed.dryRun, true);
+    assert.equal(await readFile(graphPath, 'utf8'), before);
+    await assert.rejects(() => initProject({ root: existingRoot }), /already exists.*--force/);
+    assert.equal(await readFile(graphPath, 'utf8'), before);
+    await rm(existingRoot, { recursive: true, force: true });
+  } finally {
+    await rm(dryRoot, { recursive: true, force: true });
+  }
+});
+
+test('init: writes config and summary with stack evidence and graph counts', async () => {
+  const root = await initFixture('init-react-functions');
+  try {
+    const result = await initProject({ root });
+    assert.equal(result.dryRun, false);
+    assert.equal(JSON.parse(await readFile(join(root, '.graph', 'graph.json'), 'utf8')).repo, basename(root));
+    assert.equal((await readFile(join(root, '.graph', 'README.md'), 'utf8')).trim().split(/\r?\n/).length, 10);
+    assert.match(await readFile(join(root, '.graph', 'probes.mjs'), 'utf8'), /export default \[\]/);
+    assert.match(result.summary, /indexed: \d+ files .* symbols .* routes .* call edges/);
+    assert.match(result.summary, /react .*react from package\.json/);
+    assert.match(result.summary, /pg plan impact/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 async function graphFixture({

@@ -1,0 +1,34 @@
+{
+  "id": "t0202-pg-init",
+  "goal": "Add safe stack-aware project initialization",
+  "steps": [
+    {
+      "n": 1,
+      "delta": {
+        "add": [
+          "core/init.mjs#initMain"
+        ],
+        "modify": [
+          "bin/pg.mjs#main"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "core/engine-local.mjs#createLocalEngine",
+        "core/dups-cli.mjs#runAudit"
+      ]
+    },
+    {
+      "n": 2,
+      "delta": {
+        "add": [],
+        "modify": [
+          "test/pg.test.mjs",
+          "docs/CONFIG.md",
+          "README.md"
+        ],
+        "remove": []
+      }
+    }
+  ]
+}

@@ -48,6 +48,7 @@ Node 24 or later, no dependencies. In a clone of this repo run `npm link` to get
 ## Usage
 
 ```
+pg init [--root DIR] [--dry-run] [--force]                create a stack-aware starter `.graph/`
 pg check [--base REF] [--plan ID] [--step N] [--json]   after each step: the graph delta against the plan
 pg dups [--top N]                                        audit the whole project for near-duplicate functions
 pg probe [--verbose] [--only P1,P3]                      run the project's probes on a throwaway clone
@@ -57,6 +58,8 @@ pg sample [--seed N] [--n K]                             random call edges with 
 
 Exit codes: 0 clean, 1 warnings, 3 a broken twin anchor or flow invariant, 2 a tool error. A project keeps its data in
 `.graph/`: see [docs/CONFIG.md](docs/CONFIG.md).
+
+`pg init` is offline and safe by default: it detects package and .NET stacks, writes matching graph presets, creates starter probes, indexes once, and prints the next plan/check commands. Use `--dry-run` to inspect the proposed configuration or `--force` to replace an existing graph configuration.
 
 ## License
 

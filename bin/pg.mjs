@@ -12,10 +12,12 @@ import { planMain } from '../core/plan-cli.mjs';
 import { captureMain } from '../core/capture.mjs';
 import { hookMain } from '../core/hook.mjs';
 import { main as viewMain } from '../core/view.mjs';
+import { initMain } from '../core/init.mjs';
 
 export function usage() {
   return [
-    'Usage: pg <check|dups|callers|probe|sample|plan|capture|hook|view|view-probe> [options]',
+    'Usage: pg <init|check|dups|callers|probe|sample|plan|capture|hook|view|view-probe> [options]',
+    '  pg init [--root DIR] [--dry-run] [--force]',
     '  pg check [--root DIR] [--base REF] [--plan ID] [--step N] [--json]',
     '  pg dups [--root DIR] [--top N] [--min-body X]',
     '  pg probe [--root DIR] [--verbose] [--only P1,P3]',
@@ -31,6 +33,7 @@ export async function main(argv = process.argv.slice(2)) {
     process.stdout.write(`${usage()}\n`);
     return 0;
   }
+  if (command === 'init') return initMain(args);
   if (command === 'check') return checkMain(args);
   if (command === 'dups') return dupsMain(args);
   if (command === 'probe') return probeMain(args);

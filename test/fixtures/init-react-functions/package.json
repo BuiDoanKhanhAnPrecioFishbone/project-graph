@@ -1,0 +1,11 @@
+{
+  "name": "init-react-functions",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "vite": "^6.0.0",
+    "@azure/functions": "^4.0.0"
+  }
+}
