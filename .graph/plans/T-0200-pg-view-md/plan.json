@@ -1,0 +1,31 @@
+{
+  "id": "T-0200-pg-view-md",
+  "goal": "Add a Markdown review output for pg view while preserving the HTML default.",
+  "steps": [
+    {
+      "n": 1,
+      "title": "Render review Markdown views",
+      "delta": {
+        "add": [
+          "core/view.mjs#renderViewMarkdown"
+        ],
+        "modify": [
+          "core/view.mjs#buildReviewItems",
+          "core/view.mjs#parseArgs",
+          "core/view.mjs#runView",
+          "core/view.mjs#main",
+          "core/view.mjs#buildViewData",
+          "core/check.mjs#runCheck",
+          "core/dups.mjs#findDuplicates",
+          "bin/pg.mjs#usage"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "core/view.mjs#buildViewData",
+        "core/view.mjs#buildReviewItems",
+        "core/view.mjs#placedLineCount"
+      ]
+    }
+  ]
+}

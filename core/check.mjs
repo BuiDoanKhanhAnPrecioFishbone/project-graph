@@ -237,6 +237,7 @@ export async function runCheck(options = {}) {
       planActual: planResult.actual,
       planMissing: planResult.plannedMissing,
       changedInternalTwins,
+      duplicateItems,
       warnings: [...twinResult.warnings, ...duplicateItems.map(formatDuplicate), ...pluginWarnings, ...callerWarnings],
       infos: [...twinResult.infos, ...pluginInfos],
       violations: twinResult.violations,

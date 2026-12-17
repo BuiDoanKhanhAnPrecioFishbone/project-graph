@@ -28,7 +28,7 @@ import { actualAnchorList, prediction, syntheticDiff } from '../core/plan-cli.mj
 import { captureStep } from '../core/capture.mjs';
 import { planMain } from '../core/plan-cli.mjs';
 import { baseFor } from '../core/base.mjs';
-import { buildBlocks, buildReviewItems, parseViewPatch, placedLineCount, renderViewHtml } from '../core/view.mjs';
+import { buildBlocks, buildReviewItems, parseArgs as parseViewArgs, parseViewPatch, placedLineCount, renderViewHtml, renderViewMarkdown } from '../core/view.mjs';
 import { symbols as tsSymbols } from '../plugins/lang-ts/index.mjs';
 
 const PRODUCT_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -2634,6 +2634,128 @@ test('view: default out path and the printed line; exit 2 outside a git repo', a
     assert.match(result.stdout, /view: .*view-p-step-1\.html/);
     assert.equal(existsSync(join(f.root, '.graph', 'out', 'view-p-step-1.html')), true);
   } finally { await closeFixture(f); }
+});
+
+const markdownData = (overrides = {}) => ({
+  planId: 'p',
+  step: { n: 1, title: 'Review step', base: 'abcdef123456', baseSource: 'plan', head: 'working tree' },
+  nodes: [],
+  files: [],
+  orphan: [],
+  twins: [],
+  linePlaced: 0,
+  lineTotal: 0,
+  ...overrides,
+});
+
+test('view md: sections appear in order and empty sections are left out', () => {
+  const block = { file: 'src.ts', at: 2, add: 1, del: 0, lines: [['+', null, 2, 'extra();']] };
+  const md = renderViewMarkdown(markdownData({
+    files: [{ file: 'src.ts', add: 1, del: 0, test: false }],
+    nodes: [
+      { id: 'src.ts#planned', name: 'planned', kind: 'Function', file: 'src.ts', start: 1, end: 2, plan: 'planned', blocks: [block], warn: [] },
+      { id: 'src.ts#extra', name: 'extra', kind: 'Function', file: 'src.ts', start: 2, end: 2, plan: 'not planned', blocks: [block], warn: [] },
+    ],
+    linePlaced: 1, lineTotal: 1,
+  }));
+  assert.ok(md.indexOf('## 2. Not planned: code') < md.indexOf('## 4. Planned and done'));
+  assert.equal(md.includes('## 1. Warnings'), false);
+  assert.equal(md.includes('## 3. Planned but not done'), false);
+  assert.equal(md.includes('## 5. Tests'), false);
+  assert.equal(md.includes('## 6. Other changed lines'), false);
+});
+
+test('view md: a warned item appears once, in section 1, with its warnings first', () => {
+  const md = renderViewMarkdown(markdownData({
+    files: [{ file: 'src.ts', add: 1, del: 0, test: false }],
+    nodes: [{
+      id: 'src.ts#target', name: 'target', kind: 'Function', file: 'src.ts', start: 1, end: 2,
+      plan: 'not planned', blocks: [{ file: 'src.ts', at: 2, add: 1, del: 0, lines: [['+', null, 2, 'return 2;']] }],
+      warn: [{ kind: 'twin', text: 'twin is out of sync' }],
+    }],
+    linePlaced: 1, lineTotal: 1,
+  }));
+  assert.equal((md.match(/### target · Function/g) ?? []).length, 1);
+  assert.ok(md.indexOf('- warning: twin is out of sync') < md.indexOf('```diff'));
+  assert.ok(md.indexOf('## 1. Warnings') < md.indexOf('### target · Function'));
+});
+
+test('view md: a caller warning lists the unchanged callers with file and line', () => {
+  const md = renderViewMarkdown(markdownData({
+    nodes: [{
+      id: 'src.ts#target', name: 'target', kind: 'Function', file: 'src.ts', start: 1, end: 3,
+      plan: 'planned', blocks: [], warn: [{ kind: 'caller', text: 'callers did not change' }],
+      callers: [
+        { id: 'src.ts#changed', line: 7 },
+        { id: 'other.ts#unchanged', line: 42 },
+      ],
+    }, {
+      id: 'src.ts#changed', name: 'changed', kind: 'Function', file: 'src.ts', start: 5, end: 7,
+      plan: 'planned', blocks: [], warn: [],
+    }],
+  }));
+  assert.match(md, /- unchanged callers: `other\.ts#unchanged` \(other\.ts:42\)/);
+});
+
+test('view md: a dup warning names the existing symbol with its location', () => {
+  const md = renderViewMarkdown(markdownData({
+    nodes: [{
+      id: 'src.ts#newThing', name: 'newThing', kind: 'Function', file: 'src.ts', start: 1, end: 4,
+      plan: 'planned', blocks: [], warn: [{ kind: 'dup', text: 'Looks like oldThing', other: 'old.ts#oldThing' }],
+    }, {
+      id: 'old.ts#oldThing', name: 'oldThing', kind: 'Function', file: 'old.ts', start: 10, end: 14,
+      plan: 'not planned', blocks: [], warn: [],
+    }],
+  }));
+  assert.match(md, /- looks like: `old\.ts#oldThing` at `old\.ts:10-14`/);
+});
+
+test('view md: not-planned code items carry their changed lines as a diff block', () => {
+  const md = renderViewMarkdown(markdownData({
+    files: [{ file: 'src.ts', add: 1, del: 0, test: false }],
+    nodes: [{
+      id: 'src.ts#extra', name: 'extra', kind: 'Function', file: 'src.ts', start: 1, end: 2,
+      plan: 'not planned', blocks: [{ file: 'src.ts', at: 2, add: 1, del: 0, lines: [['+', null, 2, 'return 2;']] }], warn: [],
+    }],
+    linePlaced: 1, lineTotal: 1,
+  }));
+  assert.match(md, /## 2\. Not planned: code[\s\S]*```diff[\s\S]*\+return 2;/);
+});
+
+test('view md: planned-done and test items have no code unless --full', () => {
+  const planned = { file: 'src.ts', at: 2, add: 1, del: 0, lines: [['+', null, 2, 'planned line;']] };
+  const testBlock = { file: 'tests/a.test.ts', at: 1, add: 1, del: 0, lines: [['+', null, 1, 'test line;']] };
+  const data = markdownData({
+    files: [{ file: 'src.ts', add: 1, del: 0, test: false }, { file: 'tests/a.test.ts', add: 1, del: 0, test: true }],
+    nodes: [{ id: 'src.ts#planned', name: 'planned', kind: 'Function', file: 'src.ts', start: 1, end: 2, plan: 'planned', blocks: [planned], warn: [] }],
+    orphan: [testBlock],
+    linePlaced: 2, lineTotal: 2,
+  });
+  const md = renderViewMarkdown(data);
+  const full = renderViewMarkdown(data, { full: true });
+  assert.equal(md.includes('planned line;'), false);
+  assert.equal(md.includes('test line;'), false);
+  assert.match(full, /planned line;/);
+  assert.match(full, /test line;/);
+});
+
+test('view md: --full places every changed line; the header p/t matches the page', () => {
+  const md = renderViewMarkdown(markdownData({
+    files: [{ file: 'src.ts', add: 1, del: 1, test: false }],
+    nodes: [{
+      id: 'src.ts#target', name: 'target', kind: 'Function', file: 'src.ts', start: 1, end: 3,
+      plan: 'planned', blocks: [{ file: 'src.ts', at: 2, add: 1, del: 1, lines: [['-', 2, null, 'old();'], ['+', null, 2, 'new();']] }], warn: [],
+    }],
+    linePlaced: 2, lineTotal: 2,
+  }), { full: true });
+  assert.match(md, /lines placed 2\/2/);
+  assert.match(md, /-old\(\);/);
+  assert.match(md, /\+new\(\);/);
+});
+
+test('view md: --format html stays the default and unchanged', () => {
+  assert.deepEqual(parseViewArgs(['--plan', 'p']), { format: 'html', full: false, planId: 'p' });
+  assert.deepEqual(parseViewArgs(['--format', 'md', '--full']), { format: 'md', full: true });
 });
 
 test('ts: describe/it/test in a test file are TestCase symbols; not in a non-test file', () => {

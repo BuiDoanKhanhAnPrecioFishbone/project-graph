@@ -1,0 +1,7 @@
+{
+  "engine": "local",
+  "codeExtensions": [".mjs"],
+  "exclude": [".graph/**"],
+  "testGlobs": ["**/test/**", "**/*.test.*"],
+  "pageGlobs": []
+}

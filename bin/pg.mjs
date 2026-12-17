@@ -21,6 +21,7 @@ export function usage() {
     '  pg probe [--root DIR] [--verbose] [--only P1,P3]',
     '  pg sample [--root DIR] [--seed N] [--n K] [--via KIND]',
     '  pg callers <anchor> [--depth N] [--root DIR] [--json]',
+    '  pg view [--format html|md] [--full] [--plan ID] [--step N] [--base REF] [--root DIR] [--out FILE]',
   ].join('\n');
 }
 

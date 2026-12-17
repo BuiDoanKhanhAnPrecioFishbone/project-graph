@@ -196,12 +196,12 @@ function itemGroup(item) {
 
 export function buildReviewItems({ nodes = [], orphan = [], files = [] }) {
   const items = [];
-  const byId = new Map(nodes.map((node) => [node.id, node]));
   const routesByHandler = new Map(nodes.filter((node) => node.kind === 'Route' && node.handler)
     .map((node) => [node.handler, node.id]));
   for (const node of nodes) {
     if (node.kind === 'Method' && routesByHandler.has(node.id)) continue;
-    if (node.kind === 'Route' || node.blocks?.length || node.plan === 'planned not done' || node.warn?.length) items.push(node);
+    if (node.kind === 'Route' || node.blocks?.length || node.plan === 'planned not done' ||
+      node.warn?.length || (node.plan === 'planned' && !node.nestedIn)) items.push(node);
   }
   const orphanByFile = new Map();
   for (const block of orphan) {
@@ -325,10 +325,15 @@ export function buildViewData({ check, plan = null, stepNumber = null, files, pa
   const steps = (plan?.steps ?? []).map((step) => ({
     n: step.n, title: step.title, planned: ['add', 'modify', 'remove'].reduce((sum, key) => sum + (step.delta?.[key] ?? []).length, 0),
   }));
+  const duplicateLocations = Object.fromEntries((check.duplicateItems ?? [])
+    .filter((item) => item.existingAnchor && item.existingFile)
+    .map((item) => [item.existingAnchor, {
+      file: item.existingFile, start: item.existingStart, end: item.existingEnd,
+    }]));
   return {
     planId: plan?.id ?? null, goal: plan?.goal ?? null, steps,
     step: { n: selectedStep.n, title: selectedStep.title, base: check.base, head, baseSource: check.baseSource, exit: check.exitCode, seconds: check.durationSeconds },
-    nodes, edges, files: fileRows, orphan: ownership.orphan, items: reviewItems.map((item) => ({
+    nodes, edges, files: fileRows, orphan: ownership.orphan, duplicateLocations, items: reviewItems.map((item) => ({
       id: item.id, plan: item.plan, test: item.test, warn: item.warn ?? [],
     })), lineTotal: ownership.lineTotal, linePlaced: placedLineCount(reviewItems),
     lineOrphan: ownership.orphan.reduce((sum, block) => sum + block.add + block.del, 0),
@@ -342,8 +347,180 @@ export function renderViewHtml(data) {
   return template.replace('/*DATA*/null', JSON.stringify(data).replaceAll('<', '\\u003c'));
 }
 
+function markdownItemName(item) {
+  if (item.kind === 'Route') return item.id;
+  if (item.rest && item.test) return `Test cases in ${item.name}`;
+  return item.name ?? shortName(item.id);
+}
+
+function markdownItemFile(item) {
+  return item.file ?? item.blocks?.find((block) => block.file)?.file ?? fileOf(item.id) ?? '?';
+}
+
+function markdownItemRange(item) {
+  const block = item.blocks?.[0];
+  return `${markdownItemFile(item)}:${item.start ?? block?.at ?? '?'}-${item.end ?? block?.at ?? '?'}`;
+}
+
+function markdownItemChange(item) {
+  return item.change ?? 'modified';
+}
+
+function markdownItemPlan(item) {
+  return item.plan ?? 'not planned';
+}
+
+function markdownWarningRank(warning) {
+  return warning.kind === 'dup' ? 0 : warning.kind === 'caller' ? 1 : 2;
+}
+
+function markdownWarnings(item) {
+  return [...(item.warn ?? [])].sort((a, b) => markdownWarningRank(a) - markdownWarningRank(b));
+}
+
+function markdownDiff(blocks) {
+  const byFile = new Map();
+  for (const block of blocks ?? []) {
+    if (!byFile.has(block.file)) byFile.set(block.file, []);
+    byFile.get(block.file).push(block);
+  }
+  const lines = [];
+  for (const [file, fileBlocks] of byFile) {
+    for (const block of fileBlocks.toSorted((a, b) => a.at - b.at)) {
+      lines.push(`@@ ${file}:${block.at}`);
+      for (const [type, , , body] of block.lines ?? []) lines.push(`${type}${body}`);
+    }
+  }
+  return lines.length ? ['```diff', ...lines, '```'] : [];
+}
+
+function markdownCallerLine(item, data) {
+  const changed = new Set((data.nodes ?? []).map((node) => node.id));
+  const callers = (item.callers ?? []).filter((caller) => !changed.has(caller.id ?? caller.anchor));
+  const shown = callers.slice(0, 20).map((caller) => {
+    const anchor = caller.id ?? caller.anchor;
+    return `\`${anchor}\` (${fileOf(anchor) ?? anchor}:${caller.line ?? '?'})`;
+  });
+  if (callers.length > 20) shown.push(`and ${callers.length - 20} more`);
+  return shown.length ? `- unchanged callers: ${shown.join(', ')}` : null;
+}
+
+function markdownAnchorLocation(anchor, data) {
+  const node = (data.nodes ?? []).find((item) => item.id === anchor);
+  if (node) return `${node.file}:${node.start ?? '?'}-${node.end ?? '?'}`;
+  const location = data.duplicateLocations?.[anchor];
+  if (location) return `${location.file}:${location.start ?? '?'}-${location.end ?? '?'}`;
+  return `${fileOf(anchor) ?? '?'}:?-?`;
+}
+
+function markdownWarningLines(item, data) {
+  const lines = [];
+  for (const warning of markdownWarnings(item)) {
+    lines.push(`- warning: ${warning.text}`);
+    if (warning.kind === 'caller') {
+      const callerLine = markdownCallerLine(item, data);
+      if (callerLine) lines.push(callerLine);
+    } else if (warning.kind === 'dup' && warning.other) {
+      lines.push(`- looks like: \`${warning.other}\` at \`${markdownAnchorLocation(warning.other, data)}\``);
+    }
+  }
+  return lines;
+}
+
+function markdownRouteLine(item) {
+  const route = item.kind === 'Route' ? item.id : item.route;
+  return route ? `- route: \`${route}\`` : null;
+}
+
+function markdownItemLines(item, data, { full = false } = {}) {
+  const lines = [
+    `### ${markdownItemName(item)} · ${item.kind ?? '?'} · ${markdownItemChange(item)} · ${markdownItemPlan(item)}`,
+    `\`${markdownItemRange(item)}\` · anchor \`${item.id}\``,
+  ];
+  lines.push(...markdownWarningLines(item, data));
+  const route = markdownRouteLine(item);
+  if (route) lines.push(route);
+  const includeCode = full || (!item.test && !item.other && item.plan !== 'planned') || (item.other && !item.test);
+  if (includeCode) lines.push(...markdownDiff(item.blocks));
+  return lines;
+}
+
+function markdownSectionItems(items, predicate) {
+  return items.filter(predicate);
+}
+
+export function renderViewMarkdown(data, options = {}) {
+  const full = typeof options === 'boolean' ? options : !!options.full;
+  const files = data.files ?? [];
+  const nodes = data.nodes ?? [];
+  const items = buildReviewItems(data);
+  const add = files.reduce((total, file) => total + file.add, 0);
+  const del = files.reduce((total, file) => total + file.del, 0);
+  const planned = nodes.filter((node) => node.plan !== 'not planned').length;
+  const notDone = nodes.filter((node) => node.plan === 'planned not done').length;
+  const extra = nodes.filter((node) => node.plan === 'not planned' && !node.nestedIn);
+  const extraTests = extra.filter((node) => node.test).length;
+  const warnings = nodes.reduce((total, node) => total + (node.warn?.length ?? 0), 0);
+  const step = data.step ?? { n: 1, title: 'Working tree', base: 'HEAD', baseSource: 'unknown', head: 'working tree' };
+  const linePlaced = data.linePlaced ?? (data.lineTotal ?? 0) - (data.lineOrphan ?? 0);
+  const lines = [
+    `# Review: ${data.planId ?? 'working tree'} step ${step.n}: ${step.title}`,
+    `base ${String(step.base).slice(0, 7)} (${step.baseSource}) -> ${step.head} · ${files.length} files, +${add} -${del} · lines placed ${linePlaced}/${data.lineTotal ?? 0}`,
+    `planned ${planned - notDone}/${planned} done · not planned ${extra.length - extraTests} code, ${extraTests} tests · ${warnings} warnings · ${(data.twins ?? []).length} twins out of sync`,
+  ];
+  const warned = new Set();
+  const warningItems = items.filter((item) => (item.warn ?? []).length)
+    .sort((a, b) => {
+      const rank = (item) => Math.min(...(item.warn ?? []).map(markdownWarningRank));
+      return rank(a) - rank(b) || String(a.file ?? '').localeCompare(String(b.file ?? '')) ||
+        (a.start ?? 0) - (b.start ?? 0);
+    });
+  if (warningItems.length) {
+    lines.push('', '## 1. Warnings');
+    for (const item of warningItems) {
+      warned.add(item.id);
+      lines.push(...markdownItemLines(item, data, { full }));
+      lines.push('');
+    }
+    lines.pop();
+  }
+  const sections = [
+    ['## 2. Not planned: code', (item) => item.plan === 'not planned' && !item.test && !item.other],
+    ['## 3. Planned but not done', (item) => item.plan === 'planned not done'],
+    ['## 4. Planned and done', (item) => item.plan === 'planned'],
+  ];
+  for (const [heading, predicate] of sections) {
+    const sectionItems = markdownSectionItems(items, (item) => !warned.has(item.id) && predicate(item));
+    if (!sectionItems.length) continue;
+    lines.push('', heading);
+    for (const item of sectionItems) {
+      lines.push(...markdownItemLines(item, data, { full }));
+      if (heading === '## 4. Planned and done') lines.push(`+${item.blocks.reduce((total, block) => total + block.add, 0)} -${item.blocks.reduce((total, block) => total + block.del, 0)}`);
+      lines.push('');
+    }
+    lines.pop();
+  }
+  const tests = markdownSectionItems(items, (item) => !warned.has(item.id) && item.test);
+  if (tests.length) {
+    lines.push('', '## 5. Tests');
+    for (const item of tests) {
+      lines.push(`- ${markdownItemName(item)} · ${markdownItemFile(item)} · +${item.blocks.reduce((total, block) => total + block.add, 0)} -${item.blocks.reduce((total, block) => total + block.del, 0)}`);
+      if (full) lines.push(...markdownDiff(item.blocks));
+    }
+  }
+  const other = markdownSectionItems(items, (item) => !warned.has(item.id) && item.other);
+  if (other.length) {
+    lines.push('', '## 6. Other changed lines');
+    for (const item of other) {
+      lines.push(`### ${markdownItemName(item)}`);
+      lines.push(...markdownDiff(item.blocks));
+    }
+  }
+  return `${lines.join('\n')}\n`;
+}
+
 function parseArgs(argv) {
-  const args = {};
+  const args = { format: 'html', full: false };
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
     if (arg === '--plan') args.planId = argv[++index];
@@ -351,10 +528,16 @@ function parseArgs(argv) {
     else if (arg === '--base') args.base = argv[++index];
     else if (arg === '--root') args.root = resolve(argv[++index]);
     else if (arg === '--out') args.out = argv[++index];
+    else if (arg === '--format') {
+      args.format = argv[++index];
+      if (!['html', 'md'].includes(args.format)) throw new Error(`unknown format ${args.format}`);
+    } else if (arg === '--full') args.full = true;
     else throw new Error(`unknown argument ${arg}`);
   }
   return args;
 }
+
+export { parseArgs };
 
 export async function runView(options = {}) {
   const root = options.root ?? process.cwd();
@@ -376,11 +559,13 @@ export async function runView(options = {}) {
   const head = status ? 'working tree' : gitRef(root, 'HEAD').slice(0, 7);
   const data = buildViewData({ check, plan, stepNumber, files: patchFiles, patchFiles, config, head });
   const items = buildReviewItems(data);
+  const format = options.format ?? 'html';
+  if (!['html', 'md'].includes(format)) throw new Error(`unknown format ${format}`);
   const out = options.out
     ? (resolve(options.out).startsWith(resolve(root)) ? resolve(options.out) : resolve(root, options.out))
-    : join(root, '.graph', 'out', planId ? `view-${planId}-step-${stepNumber}.html` : 'view.html');
+    : join(root, '.graph', 'out', planId ? `view-${planId}-step-${stepNumber}.${format}` : `view.${format}`);
   mkdirSync(join(out, '..'), { recursive: true });
-  writeFileSync(out, renderViewHtml(data));
+  writeFileSync(out, format === 'md' ? renderViewMarkdown(data, { full: options.full }) : renderViewHtml(data));
   return {
     out, relativeOut: relative(root, out).replaceAll('\\', '/'), data, items,
     warnings: data.nodes.reduce((sum, node) => sum + node.warn.length, 0),
