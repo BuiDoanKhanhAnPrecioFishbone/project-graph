@@ -397,10 +397,13 @@ function markdownDiff(blocks) {
 function markdownCallerLine(item, data) {
   const changed = new Set((data.nodes ?? []).map((node) => node.id));
   const callers = (item.callers ?? []).filter((caller) => !changed.has(caller.id ?? caller.anchor));
-  const shown = callers.slice(0, 20).map((caller) => {
-    const anchor = caller.id ?? caller.anchor;
+  const shown = callers.map((caller, index) => ({ caller, index }))
+    .sort((a, b) => Number(a.caller.test === true) - Number(b.caller.test === true) || a.index - b.index)
+    .slice(0, 20)
+    .map(({ caller }) => {
+      const anchor = caller.id ?? caller.anchor;
     return `\`${anchor}\` (${fileOf(anchor) ?? anchor}:${caller.line ?? '?'})`;
-  });
+    });
   if (callers.length > 20) shown.push(`and ${callers.length - 20} more`);
   return shown.length ? `- unchanged callers: ${shown.join(', ')}` : null;
 }
@@ -432,7 +435,7 @@ function markdownRouteLine(item) {
   return route ? `- route: \`${route}\`` : null;
 }
 
-function markdownItemLines(item, data, { full = false } = {}) {
+function markdownItemLines(item, data, { full = false, includeCode = null } = {}) {
   const lines = [
     `### ${markdownItemName(item)} · ${item.kind ?? '?'} · ${markdownItemChange(item)} · ${markdownItemPlan(item)}`,
     `\`${markdownItemRange(item)}\` · anchor \`${item.id}\``,
@@ -440,8 +443,8 @@ function markdownItemLines(item, data, { full = false } = {}) {
   lines.push(...markdownWarningLines(item, data));
   const route = markdownRouteLine(item);
   if (route) lines.push(route);
-  const includeCode = full || (!item.test && !item.other && item.plan !== 'planned') || (item.other && !item.test);
-  if (includeCode) lines.push(...markdownDiff(item.blocks));
+  const showCode = includeCode ?? (full || (!item.test && !item.other && item.plan !== 'planned') || (item.other && !item.test));
+  if (showCode) lines.push(...markdownDiff(item.blocks));
   return lines;
 }
 
@@ -479,7 +482,7 @@ export function renderViewMarkdown(data, options = {}) {
     lines.push('', '## 1. Warnings');
     for (const item of warningItems) {
       warned.add(item.id);
-      lines.push(...markdownItemLines(item, data, { full }));
+      lines.push(...markdownItemLines(item, data, { full, includeCode: true }));
       lines.push('');
     }
     lines.pop();

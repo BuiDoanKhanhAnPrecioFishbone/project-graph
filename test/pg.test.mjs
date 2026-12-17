@@ -2697,6 +2697,41 @@ test('view md: a caller warning lists the unchanged callers with file and line',
   assert.match(md, /- unchanged callers: `other\.ts#unchanged` \(other\.ts:42\)/);
 });
 
+test('view md: a warned planned item and a warned test item show their code in section 1', () => {
+  const md = renderViewMarkdown(markdownData({
+    nodes: [
+      {
+        id: 'src.ts#planned', name: 'planned', kind: 'Function', file: 'src.ts', start: 1, end: 2,
+        plan: 'planned', test: false,
+        blocks: [{ file: 'src.ts', at: 2, add: 1, del: 0, lines: [['+', null, 2, 'planned warning line;']] }],
+        warn: [{ kind: 'twin', text: 'planned warning' }],
+      },
+      {
+        id: 'tests/a.test.ts#testCase', name: 'testCase', kind: 'TestCase', file: 'tests/a.test.ts', start: 1, end: 2,
+        plan: 'planned', test: true,
+        blocks: [{ file: 'tests/a.test.ts', at: 2, add: 1, del: 0, lines: [['+', null, 2, 'test warning line;']] }],
+        warn: [{ kind: 'twin', text: 'test warning' }],
+      },
+    ],
+  }));
+  assert.match(md, /## 1\. Warnings[\s\S]*\+planned warning line;[\s\S]*\+test warning line;/);
+});
+
+test('view md: unchanged callers list code callers before test callers', () => {
+  const md = renderViewMarkdown(markdownData({
+    nodes: [{
+      id: 'src.ts#target', name: 'target', kind: 'Function', file: 'src.ts', start: 1, end: 3,
+      plan: 'planned', blocks: [], warn: [{ kind: 'caller', text: 'callers did not change' }],
+      callers: [
+        { id: 'tests/a.test.ts#testCaller', line: 12, test: true },
+        { id: 'src.ts#codeCaller', line: 8, test: false },
+        { id: 'tests/b.test.ts#anotherTest', line: 20, test: true },
+      ],
+    }],
+  }));
+  assert.match(md, /- unchanged callers: `src\.ts#codeCaller` \(src\.ts:8\), `tests\/a\.test\.ts#testCaller` \(tests\/a\.test\.ts:12\), `tests\/b\.test\.ts#anotherTest` \(tests\/b\.test\.ts:20\)/);
+});
+
 test('view md: a dup warning names the existing symbol with its location', () => {
   const md = renderViewMarkdown(markdownData({
     nodes: [{
