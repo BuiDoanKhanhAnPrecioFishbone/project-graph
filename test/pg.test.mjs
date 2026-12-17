@@ -14,7 +14,7 @@ import { comparePlan } from '../core/plan.mjs';
 import { compareTwins } from '../core/twins.mjs';
 import { runCheck } from '../core/check.mjs';
 import { createLocalEngine } from '../core/engine-local.mjs';
-import { auditDuplicates, findDuplicates } from '../core/dups.mjs';
+import { auditDuplicates, findDuplicates, formatDuplicate } from '../core/dups.mjs';
 import { runPlugins, compareFlowPlan, rangesTouch } from '../core/plugins.mjs';
 import { renderSummary } from '../core/report.mjs';
 import { copyFunction, insertInFunction } from '../core/probe-kit.mjs';
@@ -507,6 +507,84 @@ test('dups: a copied body under a new name is a candidate (body >= 0.75)', () =>
     dupSymbol('oldThing', ['a', 'b', 'c', 'd']),
   ], { dup: { minLines: 4, bodyThreshold: 0.75, nameBodyThreshold: 0.45 } }, { groups: [], distinct: [] }, null);
   assert.equal(result[0].body >= 0.75, true);
+});
+
+test('dups: a TS copy with every parameter and local renamed is flagged by shape', () => {
+  const oldSource = `export function oldThing(source, limit) {
+  const values = source.map((entry) => entry + limit);
+  const filtered = values.filter((entry) => entry > limit);
+  return filtered;
+}
+`;
+  const newSource = `export function newThing(input, ceiling) {
+  const mapped = input.map((value) => value + ceiling);
+  const selected = mapped.filter((candidate) => candidate > ceiling);
+  return selected;
+}
+`;
+  const oldSymbol = tsSymbols('old.ts', oldSource).find((symbol) => symbol.name === 'oldThing');
+  const newSymbol = tsSymbols('new.ts', newSource).find((symbol) => symbol.name === 'newThing');
+  const result = findDuplicates([{ ...newSymbol, change: 'added' }], [oldSymbol], { dup: { minLines: 4 } });
+  assert.equal(result.length, 1);
+  assert.equal(result[0].shapeOnly, true);
+  assert.ok(result[0].shape >= 0.75);
+});
+
+test('dups: a C# copy with every parameter and local renamed is flagged by shape', () => {
+  const oldSymbol = csharpFacts('old.cs', `public class Old {
+  public int Calculate(int source, int limit) {
+    var total = source + limit;
+    if (total > 0) {
+      return total;
+    }
+    return 0;
+  }
+}`).symbols.find((symbol) => symbol.name === 'Calculate');
+  const newSymbol = csharpFacts('new.cs', `public class New {
+  public int Compute(int input, int ceiling) {
+    var combined = input + ceiling;
+    if (combined > 0) {
+      return combined;
+    }
+    return 0;
+  }
+}`).symbols.find((symbol) => symbol.name === 'Compute');
+  const result = findDuplicates([{ ...newSymbol, change: 'added' }], [oldSymbol], { dup: { minLines: 4 } });
+  assert.equal(result.length, 1);
+  assert.equal(result[0].shapeOnly, true);
+  assert.ok(result[0].shape >= 0.75);
+});
+
+test('dups: same shape but different called functions is not flagged', () => {
+  const left = tsSymbols('left.ts', `function left(value) {
+  const first = a.save(value);
+  const second = b.commit(first);
+  const third = c.load(second);
+  const fourth = d.publish(third);
+  return e.finish(fourth);
+}`).find((symbol) => symbol.name === 'left');
+  const right = tsSymbols('right.ts', `function right(input) {
+  const mapped = a.remove(input);
+  const result = b.revoke(mapped);
+  const output = c.fetch(result);
+  const finalValue = d.retract(output);
+  return e.complete(finalValue);
+}`).find((symbol) => symbol.name === 'right');
+  assert.notDeepEqual(left.bodyShapeTokens, right.bodyShapeTokens);
+  assert.equal(findDuplicates([{ ...left, change: 'added' }], [right], { dup: { minLines: 4 } }).length, 0);
+});
+
+test('dups: a shape-only match prints "same shape ... names differ"', () => {
+  const result = findDuplicates([
+    dupSymbol('newThing', ['return', 'input', 'map'], {
+      bodyShapeTokens: ['return', '$1', '.', 'map', '(', ')'],
+    }),
+  ], [
+    dupSymbol('oldThing', ['return', 'source', 'map'], {
+      bodyShapeTokens: ['return', '$1', '.', 'map', '(', ')'],
+    }),
+  ], { dup: { minLines: 4 } });
+  assert.equal(formatDuplicate(result[0]), 'dup newThing.ts#newThing ~ oldThing.ts#oldThing (same shape 1.00, names differ.)');
 });
 
 test('dups: same name after prefix strip with body 0.5 is a candidate; different name with body 0.5 is not', () => {
@@ -1310,6 +1388,61 @@ test('check: caller not reviewed fires for a changed internal symbol called by a
     }),
   });
   assert.match(result.warnings.join('\n'), /caller not reviewed: a\.ts#helper is called by 1 unchanged surface nodes/);
+});
+
+test('check: a modified exported TS function with an unchanged caller gets a caller warning', async () => {
+  const result = await runCheck({
+    ...fakeContext({
+      diff: { files: new Map([['a.ts', { path: 'a.ts', added: [[1, 1]], deleted: [], newFile: false }]]), changedFiles: ['a.ts'], removedFiles: [] },
+      symbols: [{ name: 'target', kind: 'Function', filePath: 'a.ts', startLine: 1, endLine: 3, isExported: true }],
+      source: new Map([['a.ts', 'export function target() {\n  return 1;\n}\n\n\nexport function PublicApi() { target(); }\n']]),
+      graph: { edges: [{ kind: 'CALLS', from: 'a.ts#PublicApi', to: 'a.ts#target', status: 'exact', line: 6 }] },
+      allSymbols: [{ name: 'PublicApi', kind: 'Function', filePath: 'a.ts', startLine: 6, endLine: 6, isExported: true }],
+      noIndex: true,
+    }),
+  });
+  assert.match(result.warnings.join('\n'), /caller not reviewed: a\.ts#target is called by 1 unchanged surface nodes/);
+});
+
+test('check: a modified public C# method with an unchanged caller gets a caller warning', async () => {
+  const result = await runCheck({
+    ...fakeContext({
+      diff: { files: new Map([['A.cs', { path: 'A.cs', added: [[1, 1]], deleted: [], newFile: false }]]), changedFiles: ['A.cs'], removedFiles: [] },
+      symbols: [{ name: 'Target', kind: 'Method', className: 'Api', filePath: 'A.cs', startLine: 1, endLine: 3 }],
+      source: new Map([['A.cs', 'public void Target() {\n  var value = 1;\n}\n\n\npublic void PublicApi() { Target(); }\n']]),
+      graph: { edges: [{ kind: 'CALLS', from: 'A.cs#Api.PublicApi', to: 'A.cs#Api.Target', status: 'exact', line: 6 }] },
+      allSymbols: [{ name: 'PublicApi', kind: 'Method', className: 'Api', filePath: 'A.cs', startLine: 6, endLine: 6 }],
+      noIndex: true,
+    }),
+  });
+  assert.match(result.warnings.join('\n'), /caller not reviewed: A\.cs#Api\.Target is called by 1 unchanged surface nodes/);
+});
+
+test('check: an added exported function and a modified one whose callers all changed get no caller warning', async () => {
+  const added = await runCheck({
+    ...fakeContext({
+      diff: { files: new Map([['a.ts', { path: 'a.ts', added: [[1, 1]], deleted: [], newFile: false }]]), changedFiles: ['a.ts'], removedFiles: [] },
+      symbols: [{ name: 'target', kind: 'Function', filePath: 'a.ts', startLine: 1, endLine: 1, isExported: true }],
+      source: new Map([['a.ts', 'export function target() {}\n\n\nexport function PublicApi() { target(); }\n']]),
+      graph: { edges: [{ kind: 'CALLS', from: 'a.ts#PublicApi', to: 'a.ts#target', status: 'exact', line: 4 }] },
+      allSymbols: [{ name: 'PublicApi', kind: 'Function', filePath: 'a.ts', startLine: 4, endLine: 4, isExported: true }],
+      noIndex: true,
+    }),
+  });
+  assert.equal(added.warnings.some((warning) => warning.startsWith('caller not reviewed:')), false);
+
+  const modified = await runCheck({
+    ...fakeContext({
+      diff: { files: new Map([['a.ts', { path: 'a.ts', added: [[1, 1]], deleted: [], newFile: false }]]), changedFiles: ['a.ts'], removedFiles: [] },
+      symbols: [{ name: 'target', kind: 'Function', filePath: 'a.ts', startLine: 1, endLine: 1, isExported: true }],
+      source: new Map([['a.ts', 'export function target() {}\n\n\nexport function PublicApi() { target(); }\n']]),
+      graph: { edges: [{ kind: 'CALLS', from: 'a.ts#PublicApi', to: 'a.ts#target', status: 'exact', line: 4 }] },
+      allSymbols: [{ name: 'PublicApi', kind: 'Function', filePath: 'a.ts', startLine: 4, endLine: 4, isExported: true }],
+      changedAnchors: new Set(['a.ts#PublicApi']),
+      noIndex: true,
+    }),
+  });
+  assert.equal(modified.warnings.some((warning) => warning.startsWith('caller not reviewed:')), false);
 });
 
 test('callers: depth 2 prints a two-level tree and stops at 3', () => {

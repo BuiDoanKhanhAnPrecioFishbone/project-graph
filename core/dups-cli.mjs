@@ -38,6 +38,10 @@ export async function main(argv = process.argv.slice(2)) {
   process.stdout.write(`symbols: ${result.symbols}\n`);
   process.stdout.write(`compared pairs: ${result.pairs.length}\n`);
   for (const pair of shown) {
+    if (pair.shapeOnly) {
+      process.stdout.write(`? dup ${pair.left} ~ ${pair.right} (same shape ${pair.shape.toFixed(2)}, names differ.)\n`);
+      continue;
+    }
     const marks = [
       pair.twin ? `twin ${pair.twin}` : '',
       pair.distinct ? 'distinct' : '',

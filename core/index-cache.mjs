@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { normalizeNewlines } from './lex.mjs';
 
-export const CACHE_SCHEMA = 2;
+export const CACHE_SCHEMA = 3;
 
 const cachePath = (root) => join(root, '.graph', 'out', 'index-cache.json');
 

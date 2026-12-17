@@ -280,6 +280,10 @@ function addWarnings(nodes, check, record) {
     });
   }
   for (const warning of warnings) {
+    const shapeDuplicate = /^dup (\S+) ~ (\S+) \(same shape ([\d.]+), names differ\.\)$/.exec(warning);
+    if (shapeDuplicate && byId.has(shapeDuplicate[1])) byId.get(shapeDuplicate[1]).warn.push({
+      kind: 'dup', text: `Looks like ${shapeDuplicate[2]} (same shape ${shapeDuplicate[3]}, names differ).`, other: shapeDuplicate[2],
+    });
     const duplicate = /^dup (\S+) ~ (\S+) \(body ([\d.]+)\)/.exec(warning);
     if (duplicate && byId.has(duplicate[1])) byId.get(duplicate[1]).warn.push({
       kind: 'dup', text: `Looks like ${duplicate[2]} (body ${duplicate[3]}).`, other: duplicate[2],

@@ -180,7 +180,7 @@ export async function runCheck(options = {}) {
       node.callers = [...new Map(edges.map((edge) => [
         edge.from, { anchor: edge.from, status: edge.status, line: edge.line },
       ])).values()];
-      if (!node.surface) {
+      if (node.kind !== 'Route' && (!node.surface || node.change === 'modified')) {
         const unchangedSurface = [...new Set(edges.map((edge) => edge.from))]
           .filter((anchor) => !changedSet.has(anchor) && (completeSurface.has(anchor) || isSurfaceCaller(anchor)));
         if (unchangedSurface.length) callerWarnings.push(

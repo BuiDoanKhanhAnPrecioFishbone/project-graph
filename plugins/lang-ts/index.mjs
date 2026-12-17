@@ -8,11 +8,135 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'ts';
-export const version = '9';
+export const version = '10';
 export const extensions = ['.ts', '.tsx', '.js', '.mjs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
 const bodyTokens = (safe, start, end) => tokens(safe.slice(start, end));
+const IDENTIFIER = /^[A-Za-z_$][\w$]*/;
+const OPERATORS = ['===', '!==', '>>>', '**=', '&&=', '||=', '??=', '=>', '==', '!=', '<=', '>=', '&&', '||', '??', '?.', '++', '--', '+=', '-=', '*=', '/=', '%=', '**', '<<', '>>', '...'];
+
+function splitParams(text) {
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  for (let index = 0; index < text.length; index++) {
+    if ('([{<'.includes(text[index])) depth++;
+    else if (')]}>'.includes(text[index])) depth--;
+    else if (text[index] === ',' && depth === 0) {
+      parts.push(text.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+function namesFromPattern(pattern) {
+  const value = pattern.replace(/^\s*\.\.\./, '').replace(/\s*=.*$/s, '').trim();
+  if (!value) return [];
+  if (value.startsWith('{') && value.endsWith('}')) {
+    return splitParams(value.slice(1, -1)).flatMap((part) => {
+      const colon = part.indexOf(':');
+      return namesFromPattern(colon >= 0 ? part.slice(colon + 1) : part);
+    });
+  }
+  if (value.startsWith('[') && value.endsWith(']')) {
+    return splitParams(value.slice(1, -1)).flatMap(namesFromPattern);
+  }
+  const identifiers = [...value.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
+  return identifiers.length ? [identifiers.at(-1)] : [];
+}
+
+function parameterNames(text) {
+  return splitParams(text).flatMap(namesFromPattern);
+}
+
+function declaredNames(raw, safe, start, end) {
+  const names = new Set();
+  const prefix = safe.slice(0, start);
+  const signatures = [...prefix.matchAll(/\(([^()]*)\)\s*(?:=>|\{)/g)];
+  const signature = signatures.at(-1);
+  if (signature) for (const name of parameterNames(signature[1])) names.add(name);
+  const region = safe.slice(start, end);
+  for (const match of region.matchAll(/\b(?:const|let|var)\s+([^;\n]+?)(?=\s*(?:=|;|$))/g)) {
+    for (const name of namesFromPattern(match[1])) names.add(name);
+  }
+  for (const match of region.matchAll(/(?:\(([^()]*)\)|\b([A-Za-z_$][\w$]*))\s*=>/g)) {
+    for (const name of parameterNames(match[1] ?? match[2])) names.add(name);
+  }
+  for (const match of region.matchAll(/\bcatch\s*\(\s*([A-Za-z_$][\w$]*)/g)) names.add(match[1]);
+  return names;
+}
+
+function lexicalTokens(raw, start, end) {
+  const result = [];
+  for (let index = start; index < end;) {
+    const character = raw[index];
+    if (/\s/.test(character)) {
+      index++;
+      continue;
+    }
+    if (character === '/' && raw[index + 1] === '/') {
+      index = raw.indexOf('\n', index + 2);
+      if (index < 0 || index >= end) break;
+      continue;
+    }
+    if (character === '/' && raw[index + 1] === '*') {
+      const close = raw.indexOf('*/', index + 2);
+      index = close < 0 ? end : close + 2;
+      continue;
+    }
+    if (character === '"' || character === "'" || character === '`') {
+      const quote = character;
+      let close = index + 1;
+      while (close < end) {
+        if (raw[close] === '\\') close += 2;
+        else if (raw[close] === quote) { close++; break; }
+        else close++;
+      }
+      result.push(raw.slice(index, close));
+      index = close;
+      continue;
+    }
+    const identifier = raw.slice(index).match(IDENTIFIER);
+    if (identifier) {
+      result.push(identifier[0]);
+      index += identifier[0].length;
+      continue;
+    }
+    const number = raw.slice(index).match(/^(?:\d+(?:\.\d+)?|0[xob][\da-f]+)/i);
+    if (number) {
+      result.push(number[0]);
+      index += number[0].length;
+      continue;
+    }
+    const operator = OPERATORS.find((item) => raw.startsWith(item, index));
+    if (operator) {
+      result.push(operator);
+      index += operator.length;
+      continue;
+    }
+    result.push(character);
+    index++;
+  }
+  return result;
+}
+
+function bodyShapeTokens(raw, safe, start, end) {
+  const declared = declaredNames(raw, safe, start, end);
+  const placeholders = new Map();
+  let next = 1;
+  const result = [];
+  for (const token of lexicalTokens(raw, start, end)) {
+    const previous = result.at(-1);
+    if (declared.has(token) && previous !== '.') {
+      if (!placeholders.has(token)) placeholders.set(token, `$${next++}`);
+      result.push(placeholders.get(token));
+    } else result.push(token);
+  }
+  return result;
+}
 
 function testCaseSymbols(rel, raw, F) {
   if (!/(^|\/)(?:test|tests|__tests__)\//i.test(rel) && !/\.(?:test|spec)\.[^.]+$/i.test(rel)) return [];
@@ -59,7 +183,10 @@ function typeSymbols(rel, raw, safe) {
     const kind = match[2] === 'class' ? 'Class' : 'Interface';
     const startLine = lineAt(raw, start);
     const endLine = lineAt(raw, end);
-    symbols.push({ name, kind, filePath: rel, startLine, endLine, lines: endLine - startLine + 1, bodyTokens: bodyTokens(safe, start, end) });
+    symbols.push({
+      name, kind, filePath: rel, startLine, endLine, lines: endLine - startLine + 1,
+      bodyTokens: bodyTokens(safe, start, end), bodyShapeTokens: bodyShapeTokens(raw, safe, start, end),
+    });
   }
   return symbols;
 }
@@ -89,6 +216,7 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
       lines: endLine - startLine + 1,
       isExported: /^\s*export\b/.test(definition) || new RegExp(`\\bexport\\s*\\{[^}]*\\b${fn.name}\\b`).test(raw),
       bodyTokens: bodyTokens(safe, start, end),
+      bodyShapeTokens: bodyShapeTokens(raw, safe, start, end),
     });
   }
   for (const object of idx.objects) {
@@ -97,6 +225,7 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
         name: member.name, kind: 'Method', className: object.name, filePath: rel,
         startLine: member.line, endLine: member.endLine, lines: member.endLine - member.line + 1,
         bodyTokens: bodyTokens(safe, member.pos, member.end),
+        bodyShapeTokens: bodyShapeTokens(raw, safe, member.pos, member.end),
       });
     }
   }

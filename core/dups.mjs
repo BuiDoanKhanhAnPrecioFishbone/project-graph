@@ -15,6 +15,7 @@ function normalizedName(name) {
 }
 
 const tokensOf = (value) => Array.isArray(value) ? value : value instanceof Set ? [...value] : String(value ?? '').split('\u0000').filter(Boolean);
+const shapeOf = (symbol) => symbol.bodyShapeTokens ?? symbol.bodyTokens;
 
 function jaccard(a = [], b = []) {
   const left = new Set(tokensOf(a));
@@ -47,7 +48,7 @@ function twinGroup(anchorValue, twins) {
 function eligible(symbol, config, exclude) {
   return (symbol.kind === 'Function' || symbol.kind === 'Method') &&
     (symbol.lines ?? (symbol.endLine - symbol.startLine + 1)) >= (config.dup?.minLines ?? DEFAULTS.minLines) &&
-    (symbol.bodyTokens?.length ?? 0) > 0 &&
+  ((symbol.bodyTokens?.length ?? 0) > 0 || (symbol.bodyShapeTokens?.length ?? 0) > 0) &&
     !isTest(symbol, config) &&
     !isConstructor(symbol) &&
     !matchesGlob(symbol.filePath ?? '', exclude ?? []);
@@ -58,9 +59,12 @@ function candidate(symbol, other, dup) {
   const otherLines = other.lines ?? other.endLine - other.startLine + 1;
   if (Math.max(currentLines, otherLines) / Math.max(1, Math.min(currentLines, otherLines)) > 3) return null;
   const body = jaccard(symbol.bodyTokens, other.bodyTokens);
+  const shape = jaccard(shapeOf(symbol), shapeOf(other));
   const sameName = normalizedName(symbol.name) === normalizedName(other.name);
-  if (body < dup.bodyThreshold && !(sameName && body >= dup.nameBodyThreshold)) return null;
-  return { body, name: sameName };
+  const rawPass = body >= dup.bodyThreshold || (sameName && body >= dup.nameBodyThreshold);
+  const shapePass = shape >= dup.bodyThreshold;
+  if (!rawPass && !shapePass) return null;
+  return { body, shape, name: sameName, shapeOnly: !rawPass && shapePass };
 }
 
 export function findDuplicates(changed, all, config = {}, twins = { groups: [], distinct: [] }, plan = null) {
@@ -68,19 +72,30 @@ export function findDuplicates(changed, all, config = {}, twins = { groups: [], 
   const excluded = [...(config.exclude ?? []), ...(dup.exclude ?? [])];
   const candidates = [];
   const existing = all.filter((symbol) => eligible(symbol, config, excluded));
-  const tokenSets = new Map(existing.map((symbol) => [symbol, new Set(tokensOf(symbol.bodyTokens))]));
+  const tokenSets = new Map(existing.map((symbol) => [symbol, {
+    body: new Set(tokensOf(symbol.bodyTokens)),
+    shape: new Set(tokensOf(shapeOf(symbol))),
+  }]));
   for (const current of changed.filter((symbol) =>
     (symbol.change == null || symbol.change === 'added') && eligible(symbol, config, excluded))) {
     const currentAnchor = anchor(current);
-    const currentTokens = new Set(tokensOf(current.bodyTokens));
+    const currentTokens = {
+      body: new Set(tokensOf(current.bodyTokens)),
+      shape: new Set(tokensOf(shapeOf(current))),
+    };
     for (const other of existing) {
       if (currentAnchor === anchor(other)) continue;
       if (current.filePath === other.filePath && current.name === other.name) continue;
       if (isDistinct(current, other, twins)) continue;
-      const body = jaccard(currentTokens, tokenSets.get(other));
+      const otherTokens = tokenSets.get(other);
+      const body = jaccard(currentTokens.body, otherTokens.body);
+      const shape = jaccard(currentTokens.shape, otherTokens.shape);
       const sameName = normalizedName(current.name) === normalizedName(other.name);
-      const match = body < dup.bodyThreshold && !(sameName && body >= dup.nameBodyThreshold)
-        ? null : { body, name: sameName };
+      const rawPass = body >= dup.bodyThreshold || (sameName && body >= dup.nameBodyThreshold);
+      const shapePass = shape >= dup.bodyThreshold;
+      const match = !rawPass && !shapePass ? null : {
+        body, shape, name: sameName, shapeOnly: !rawPass && shapePass,
+      };
       if (!match) continue;
       const group = twinGroup(anchor(other), twins);
       const currentGroup = twinGroup(currentAnchor, twins);
@@ -90,7 +105,9 @@ export function findDuplicates(changed, all, config = {}, twins = { groups: [], 
         newAnchor: currentAnchor,
         existingAnchor: anchor(other),
         body: match.body,
+        shape: match.shape,
         name: match.name,
+        shapeOnly: match.shapeOnly,
         suggestion: suggestGroup ? `add ${currentAnchor} to twin group ${group.id}` : '',
         note: plan?.reuse?.some((reuse) => reuse === anchor(other)) ? 'plan said reuse it' : '',
       });
@@ -114,7 +131,7 @@ export function auditDuplicates(all, config = {}, twins = { groups: [], distinct
   const symbols = all.filter((symbol) => eligible(symbol, config, [...(config.exclude ?? []), ...(dup.exclude ?? [])]));
   const tokenOwners = new Map();
   for (const symbol of symbols) {
-    for (const token of new Set(tokensOf(symbol.bodyTokens))) {
+    for (const token of new Set([...tokensOf(symbol.bodyTokens), ...tokensOf(shapeOf(symbol))])) {
       if (!tokenOwners.has(token)) tokenOwners.set(token, []);
       tokenOwners.get(token).push(symbol);
     }
@@ -143,13 +160,17 @@ export function auditDuplicates(all, config = {}, twins = { groups: [], distinct
       const match = candidate(symbol, other, dup);
       const effective = match ?? (sameTwin ? {
         body: jaccard(symbol.bodyTokens, other.bodyTokens),
+        shape: jaccard(shapeOf(symbol), shapeOf(other)),
         name: normalizedName(symbol.name) === normalizedName(other.name),
+        shapeOnly: false,
       } : null);
       if (!effective || (!sameTwin && effective.body < minBody)) continue;
       const pair = {
         left: anchor(symbol),
         right: anchor(other),
         body: effective.body,
+        shape: effective.shape,
+        shapeOnly: effective.shapeOnly,
         name: effective.name,
         twin: null,
         distinct: isDistinct(symbol, other, twins),
@@ -166,6 +187,7 @@ export function auditDuplicates(all, config = {}, twins = { groups: [], distinct
 }
 
 export function formatDuplicate(item) {
+  if (item.shapeOnly) return `dup ${item.newAnchor} ~ ${item.existingAnchor} (same shape ${item.shape.toFixed(2)}, names differ.)`;
   const name = item.name ? ', name' : '';
   const note = item.note ? ` - ${item.note}` : '';
   const suggestion = item.suggestion ? ` (${item.suggestion})` : '';

@@ -11,11 +11,108 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'csharp';
-export const version = '14';
+export const version = '15';
 export const extensions = ['.cs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
 const bodyTokens = (safe, start, end) => tokens(safe.slice(start, end));
+const IDENTIFIER = /^[A-Za-z_][\w$]*/;
+const OPERATORS = ['>>=', '<<=', '=>', '==', '!=', '<=', '>=', '&&', '||', '??', '?.', '++', '--', '+=', '-=', '*=', '/=', '%=', '<<', '>>', '??='];
+
+function parameterNames(text) {
+  return parseParamList(text).map((param) => param.name);
+}
+
+function declaredNames(safe, start, end) {
+  const names = new Set();
+  const prefix = safe.slice(0, start);
+  const signatures = [...prefix.matchAll(/\(([^()]*)\)\s*(?:where\b[^{}]*?)?(?:\{|=>)/g)];
+  const signature = signatures.at(-1);
+  if (signature) for (const name of parameterNames(signature[1])) names.add(name);
+  const region = safe.slice(start, end);
+  const localPattern = /\b(?:var|[A-Z][\w.]*(?:<[^;=(){}]*?>)?(?:\?|\[\])?|string|int|bool|long|double|object|Guid|DateTime|CancellationToken)\s+([A-Za-z_]\w*)\s*(?==|;|\bin\b|\))/g;
+  for (const match of region.matchAll(localPattern)) names.add(match[1]);
+  for (const match of region.matchAll(/\bout\s+(?:var|[A-Za-z_][\w.<>,?[\]]*)\s+([A-Za-z_]\w*)/g)) names.add(match[1]);
+  for (const match of region.matchAll(/\bforeach\s*\(\s*(?:var|[A-Za-z_][\w.<>,?[\]]*)\s+([A-Za-z_]\w*)\s+in\b/g)) names.add(match[1]);
+  for (const match of region.matchAll(/\bcatch\s*\(\s*(?:[A-Za-z_][\w.<>,?[\]]*)\s+([A-Za-z_]\w*)\s*\)/g)) names.add(match[1]);
+  for (const match of region.matchAll(/(?:\(([^()]*)\)|\b([A-Za-z_]\w*))\s*=>/g)) {
+    for (const name of parameterNames(match[1] ?? match[2])) names.add(name);
+  }
+  for (const match of region.matchAll(/\bis\s+[A-Za-z_][\w.<>,?[\]]*\s+([A-Za-z_]\w*)\b/g)) names.add(match[1]);
+  for (const match of region.matchAll(/\bvar\s*\(([^)]*)\)\s*=/g)) {
+    for (const name of match[1].split(',').map((item) => item.trim()).filter(Boolean)) names.add(name);
+  }
+  return names;
+}
+
+function lexicalTokens(raw, start, end) {
+  const result = [];
+  for (let index = start; index < end;) {
+    const character = raw[index];
+    if (/\s/.test(character)) {
+      index++;
+      continue;
+    }
+    if (character === '/' && raw[index + 1] === '/') {
+      index = raw.indexOf('\n', index + 2);
+      if (index < 0 || index >= end) break;
+      continue;
+    }
+    if (character === '/' && raw[index + 1] === '*') {
+      const close = raw.indexOf('*/', index + 2);
+      index = close < 0 ? end : close + 2;
+      continue;
+    }
+    if (character === '"' || character === "'") {
+      const quote = character;
+      let close = index + 1;
+      while (close < end) {
+        if (raw[close] === '\\') close += 2;
+        else if (raw[close] === quote) { close++; break; }
+        else close++;
+      }
+      result.push(raw.slice(index, close));
+      index = close;
+      continue;
+    }
+    const identifier = raw.slice(index).match(IDENTIFIER);
+    if (identifier) {
+      result.push(identifier[0]);
+      index += identifier[0].length;
+      continue;
+    }
+    const number = raw.slice(index).match(/^(?:\d+(?:\.\d+)?|0[xob][\da-f]+)/i);
+    if (number) {
+      result.push(number[0]);
+      index += number[0].length;
+      continue;
+    }
+    const operator = OPERATORS.find((item) => raw.startsWith(item, index));
+    if (operator) {
+      result.push(operator);
+      index += operator.length;
+      continue;
+    }
+    result.push(character);
+    index++;
+  }
+  return result;
+}
+
+function bodyShapeTokens(raw, safe, start, end) {
+  const declared = declaredNames(safe, start, end);
+  const placeholders = new Map();
+  let next = 1;
+  const result = [];
+  for (const token of lexicalTokens(raw, start, end)) {
+    const previous = result.at(-1);
+    if (declared.has(token) && previous !== '.') {
+      if (!placeholders.has(token)) placeholders.set(token, `$${next++}`);
+      result.push(placeholders.get(token));
+    } else result.push(token);
+  }
+  return result;
+}
 
 export function symbols(rel, raw, sanitizeFn = sanitize) {
   const safe = sanitizeFn(raw, 'cs');
@@ -38,7 +135,7 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
       startLine: method.startLine, endLine: method.endLine,
       lines: method.endLine - method.startLine + 1, mods: method.mods, attrs: method.attrs,
       isStatic: method.isStatic,
-      bodyTokens: bodyTokens(safe, start, end),
+      bodyTokens: bodyTokens(safe, start, end), bodyShapeTokens: bodyShapeTokens(raw, safe, start, end),
     });
   }
   for (const route of idx.routes) {
@@ -48,6 +145,7 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
       startLine: action.startLine, endLine: action.endLine, lines: action.endLine - action.startLine + 1,
       handler: `${route.controller}.${action.name}`, unresolved: route.unresolvedTemplate === true,
       bodyTokens: bodyTokens(safe, action.body?.open ?? action.nameIdx, action.body?.close ?? raw.length),
+      bodyShapeTokens: bodyShapeTokens(raw, safe, action.body?.open ?? action.nameIdx, action.body?.close ?? raw.length),
     });
   }
   return result;
