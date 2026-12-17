@@ -1915,6 +1915,22 @@ test('init: dry-run writes nothing and existing graph requires force', async () 
   }
 });
 
+test('init: writes graph gitignore without changing the root gitignore', async () => {
+  const root = await initFixture('init-react-functions');
+  try {
+    const rootGitignore = join(root, '.gitignore');
+    await writeFile(rootGitignore, 'keep-me/\n');
+    const before = await readFile(rootGitignore, 'utf8');
+    const result = await initProject({ root });
+    assert.equal(await readFile(rootGitignore, 'utf8'), before);
+    assert.equal(await readFile(join(root, '.graph', '.gitignore'), 'utf8'), 'out/\n');
+    assert.equal(result.graphGitignore.wrote, true);
+    assert.match(result.summary, /graph gitignore: wrote \.graph\/\.gitignore \(out\/\)/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('init: writes config and summary with stack evidence and graph counts', async () => {
   const root = await initFixture('init-react-functions');
   try {

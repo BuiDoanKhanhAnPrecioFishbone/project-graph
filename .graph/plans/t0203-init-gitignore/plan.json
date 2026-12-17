@@ -1,0 +1,22 @@
+{
+  "id": "t0203-init-gitignore",
+  "goal": "Keep pg init output inside .graph",
+  "steps": [
+    {
+      "n": 1,
+      "delta": {
+        "add": [],
+        "modify": [
+          "core/init.mjs#ensureGraphGitignore",
+          "core/init.mjs#formatInitSummary",
+          "core/init.mjs#initProject"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "core/init.mjs#initProject",
+        "test/pg.test.mjs#init: dry-run writes nothing and existing graph requires force"
+      ]
+    }
+  ]
+}

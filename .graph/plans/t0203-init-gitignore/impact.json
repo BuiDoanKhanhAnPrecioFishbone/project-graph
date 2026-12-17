@@ -1,0 +1,96 @@
+{
+  "id": "t0203-init-gitignore",
+  "step": 1,
+  "goal": "Keep pg init output inside .graph",
+  "base": "c08e6b960d889381d2e0e3b5a662177bc45259ee",
+  "head": "c08e6b960d889381d2e0e3b5a662177bc45259ee",
+  "planHash": "578a6221eab41060d22d18b09e818221db44d217",
+  "anchors": {
+    "add": [],
+    "modify": [
+      "core/init.mjs#ensureGraphGitignore",
+      "core/init.mjs#formatInitSummary",
+      "core/init.mjs#initProject"
+    ],
+    "remove": [],
+    "reuse": [
+      "core/init.mjs#initProject",
+      "test/pg.test.mjs#init: dry-run writes nothing and existing graph requires force"
+    ]
+  },
+  "callers": {
+    "core/init.mjs#ensureGraphGitignore": {
+      "count": 2,
+      "prodCount": 2,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "core/init.mjs#initProject",
+          "status": "exact",
+          "line": 274,
+          "depth": 1
+        },
+        {
+          "anchor": "core/init.mjs#initMain",
+          "status": "exact",
+          "line": 313,
+          "depth": 2
+        }
+      ]
+    },
+    "core/init.mjs#formatInitSummary": {
+      "count": 2,
+      "prodCount": 2,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "core/init.mjs#initProject",
+          "status": "exact",
+          "line": 293,
+          "depth": 1
+        },
+        {
+          "anchor": "core/init.mjs#initMain",
+          "status": "exact",
+          "line": 313,
+          "depth": 2
+        }
+      ]
+    },
+    "core/init.mjs#initProject": {
+      "count": 2,
+      "prodCount": 2,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "core/init.mjs#initMain",
+          "status": "exact",
+          "line": 313,
+          "depth": 1
+        },
+        {
+          "anchor": "bin/pg.mjs#main",
+          "status": "exact",
+          "line": 36,
+          "depth": 2
+        }
+      ]
+    }
+  },
+  "twins": [],
+  "flows": [],
+  "flowLines": [],
+  "similar": [],
+  "solutions": [],
+  "warnings": [],
+  "violations": [],
+  "lines": [
+    "plan t0203-init-gitignore step 1: Keep pg init output inside .graph",
+    "base kept c08e6b9 (use --rebase to move it)",
+    "modify/remove core/init.mjs#ensureGraphGitignore (callers 2: 2 prod, 0 test: core/init.mjs#initProject, core/init.mjs#initMain)",
+    "modify/remove core/init.mjs#formatInitSummary (callers 2: 2 prod, 0 test: core/init.mjs#initProject, core/init.mjs#initMain)",
+    "modify/remove core/init.mjs#initProject (callers 2: 2 prod, 0 test: core/init.mjs#initMain, bin/pg.mjs#main)"
+  ],
+  "exitCode": 0,
+  "time": "2026-12-17T17:52:25.487Z"
+}

@@ -217,13 +217,12 @@ function writeStarterFiles(root) {
 }
 
 function ensureGraphGitignore(root) {
-  const path = join(root, '.gitignore');
+  const path = join(root, '.graph', '.gitignore');
+  const desired = 'out/\n';
   const current = existsSync(path) ? readFileSync(path, 'utf8') : '';
-  const lines = current.split(/\r?\n/);
-  if (!lines.includes('.graph/out/')) {
-    const prefix = current && !current.endsWith('\n') ? `${current}\n` : current;
-    writeFileSync(path, `${prefix}.graph/out/\n`);
-  }
+  const wrote = current !== desired;
+  if (wrote) writeFileSync(path, desired);
+  return { path: '.graph/.gitignore', wrote };
 }
 
 function formatDuplicateSummary(pair) {
@@ -239,7 +238,7 @@ function formatExclusionEvidence(evidence) {
   return `${examples.join('; ')}${remaining ? `; (+${remaining} more)` : ''}`;
 }
 
-export function formatInitSummary({ root, detection, indexStats, symbols, graph, duplicates, durationMs }) {
+export function formatInitSummary({ root, detection, indexStats, symbols, graph, duplicates, graphGitignore, durationMs }) {
   const lines = [
     `pg init · ${root} · ${(durationMs / 1000).toFixed(1)} s`,
     `indexed: ${indexStats.files} files (${indexStats.parsed} parsed, ${indexStats.cached} cached) · ${symbols.length} symbols · ${symbols.filter((symbol) => symbol.kind === 'Route').length} routes · ${(graph.edges ?? []).filter((edge) => edge.kind === 'CALLS').length} call edges`,
@@ -247,6 +246,7 @@ export function formatInitSummary({ root, detection, indexStats, symbols, graph,
     `generated dup excludes: ${detection.generatedExcludes.length
       ? detection.generatedExcludes.map(({ pattern, evidence }) => `${pattern} [${formatExclusionEvidence(evidence)}]`).join(', ')
       : 'none'}`,
+    `graph gitignore: ${graphGitignore.wrote ? 'wrote' : 'kept'} ${graphGitignore.path} (out/)`,
     'top duplicates:',
   ];
   lines.push(...duplicates.slice(0, 5).map(formatDuplicateSummary));
@@ -271,7 +271,7 @@ export async function initProject({ root = process.cwd(), dryRun = false, force 
   mkdirSync(join(resolvedRoot, '.graph'), { recursive: true });
   writeFileSync(graphPath, `${JSON.stringify(detection.config, null, 2)}\n`);
   writeStarterFiles(resolvedRoot);
-  ensureGraphGitignore(resolvedRoot);
+  const graphGitignore = ensureGraphGitignore(resolvedRoot);
 
   const started = Date.now();
   const engine = createLocalEngine({ root: resolvedRoot, config: detection.config });
@@ -287,6 +287,7 @@ export async function initProject({ root = process.cwd(), dryRun = false, force 
     symbols,
     graph,
     duplicates,
+    graphGitignore,
     dryRun: false,
   };
   result.summary = formatInitSummary({ ...result, durationMs: Date.now() - started });
