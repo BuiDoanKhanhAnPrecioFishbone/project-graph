@@ -3,7 +3,7 @@
   "step": 1,
   "goal": "Recall reusable solutions from the project and configured source folders during plan impact",
   "base": "18ecaccef482c4979f7b475f7e789656b16741bf",
-  "head": "18ecaccef482c4979f7b475f7e789656b16741bf",
+  "head": "060a68232fd47fdaac82a755c3da0679e3691a9d",
   "planHash": "b381a0bb91fd54909e117bc4a3649a871abd0d89",
   "anchors": {
     "add": [],
@@ -26,7 +26,7 @@
         {
           "anchor": "core/plan-cli.mjs#planMain",
           "status": "exact",
-          "line": 323,
+          "line": 340,
           "depth": 1
         },
         {
@@ -71,5 +71,5 @@
     "modify/remove core/capture.mjs#captureSolution (callers 2: 2 prod, 0 test: core/capture.mjs#captureMain, bin/pg.mjs#main)"
   ],
   "exitCode": 0,
-  "time": "2026-12-17T18:33:23.587Z"
+  "time": "2026-12-17T18:47:13.789Z"
 }

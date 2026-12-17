@@ -72,9 +72,10 @@ and `--stacks x,y`; `pg capture --solution` attaches a step record as evidence.
 
 Add `solutionSources` to `graph.json` to recall records from other projects. Each entry is a folder containing solution
 JSON files and may start with `~` for the user's home directory. Missing folders warn once and do not fail the impact
-run. `pg plan impact` matches solution keywords against the plan goal, step text, planned symbols and file paths, then
-adds a stack-overlap bonus for the project's detected stacks. Own-repository anchor matches continue to work even
-without keyword matches. The full ranked records appear in `impact.json` under `solutions`; the text output prints the
+run. `pg plan impact` matches keywords as whole tokens, splitting punctuation and camelCase; multi-part keywords match
+their token sequence. A solution is recalled for a text hit in the plan goal or step text, two distinct keyword hits
+in planned symbols or paths, or an own-repository anchor match. Stack overlap adds a ranking bonus but does not recall
+a solution by itself. The full ranked records appear in `impact.json` under `solutions`; the text output prints the
 top three as `solution <id> (<source>): <title> · matched: <terms> · <status>`.
 
 ## `probes.mjs`

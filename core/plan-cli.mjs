@@ -58,9 +58,20 @@ function solutionSourceLabel(solution, sourceDir, ownDir, config) {
     : basename(resolve(sourceDir, '..', '..')));
 }
 
-function solutionSearchText(plan, step, anchors) {
-  const stepText = [step.goal, step.description, step.text].filter(Boolean);
-  return [plan.goal, ...stepText, ...anchors].join(' ').toLowerCase();
+function solutionTokens(value) {
+  return String(value ?? '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .toLowerCase()
+    .match(/[a-z0-9]+/g) ?? [];
+}
+
+function hasTokenSequence(tokens, needle) {
+  if (!needle.length || needle.length > tokens.length) return false;
+  for (let index = 0; index <= tokens.length - needle.length; index += 1) {
+    if (needle.every((token, offset) => tokens[index + offset] === token)) return true;
+  }
+  return false;
 }
 
 function readSolutions(root, config) {
@@ -100,13 +111,19 @@ function matchSolutions(root, config, plan, step, anchors, plannedSet, stepPathL
   const projectStacks = new Set(
     (config.stacks ?? detectStacks(root).stacks.map((stack) => stack.id)).map((stack) => String(stack).toLowerCase()),
   );
-  const searchText = solutionSearchText(plan, step, anchors);
+  const textTokens = solutionTokens([plan.goal, step.goal, step.description, step.text].filter(Boolean).join(' '));
+  const anchorTokens = solutionTokens(anchors.join(' '));
   const matches = [];
   for (const solution of available) {
-    const keywordMatches = [...new Set((solution.keywords ?? [])
+    const keywords = [...new Set((solution.keywords ?? [])
       .map((keyword) => String(keyword).trim())
-      .filter(Boolean)
-      .filter((keyword) => searchText.includes(keyword.toLowerCase())))];
+      .filter(Boolean))];
+    const keywordTokens = new Map(keywords.map((keyword) => [keyword, solutionTokens(keyword)]));
+    const textKeywordMatches = keywords.filter((keyword) =>
+      hasTokenSequence(textTokens, keywordTokens.get(keyword)));
+    const anchorKeywordMatches = keywords.filter((keyword) =>
+      hasTokenSequence(anchorTokens, keywordTokens.get(keyword)));
+    const keywordMatches = [...new Set([...textKeywordMatches, ...anchorKeywordMatches])];
     const stackMatches = [...new Set((solution.stacks ?? [])
       .map((stack) => String(stack).trim())
       .filter((stack) => projectStacks.has(stack.toLowerCase())))];
@@ -114,7 +131,7 @@ function matchSolutions(root, config, plan, step, anchors, plannedSet, stepPathL
       ? (solution.anchors ?? []).filter((anchor) =>
         plannedSet.has(anchor) || stepPathList.includes(anchor.split('#', 1)[0]))
       : [];
-    if (!keywordMatches.length && !anchorMatches.length) continue;
+    if (!textKeywordMatches.length && anchorKeywordMatches.length < 2 && !anchorMatches.length) continue;
     const matched = [
       ...keywordMatches,
       ...stackMatches.map((stack) => `stack:${stack}`),

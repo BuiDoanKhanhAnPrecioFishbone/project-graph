@@ -1,11 +1,11 @@
 {
   "id": "t0204-solution-recall",
   "step": 1,
-  "time": "2026-12-17T18:33:24.631Z",
+  "time": "2026-12-17T18:47:14.816Z",
   "base": "18ecaccef482c4979f7b475f7e789656b16741bf",
-  "head": "18ecaccef482c4979f7b475f7e789656b16741bf",
+  "head": "060a68232fd47fdaac82a755c3da0679e3691a9d",
   "baseSha": "18ecaccef482c4979f7b475f7e789656b16741bf",
-  "headSha": "18ecaccef482c4979f7b475f7e789656b16741bf",
+  "headSha": "060a68232fd47fdaac82a755c3da0679e3691a9d",
   "dirty": true,
   "dirtyTree": true,
   "checkExitCode": 1,
@@ -16,8 +16,8 @@
       "anchor": "core/plan-cli.mjs#impact",
       "kind": "Function",
       "filePath": "core/plan-cli.mjs",
-      "startLine": 176,
-      "endLine": 302,
+      "startLine": 193,
+      "endLine": 319,
       "change": "modified",
       "status": "planned",
       "plannedAnchor": "core/plan-cli.mjs#impact"
@@ -47,7 +47,10 @@
       "anchor": "core/plan-cli.mjs#solutionSourceLabel"
     },
     {
-      "anchor": "core/plan-cli.mjs#solutionSearchText"
+      "anchor": "core/plan-cli.mjs#solutionTokens"
+    },
+    {
+      "anchor": "core/plan-cli.mjs#hasTokenSequence"
     },
     {
       "anchor": "core/plan-cli.mjs#readSolutions"
@@ -60,6 +63,15 @@
     },
     {
       "anchor": "test/pg.test.mjs#plan impact: recalls a source solution by keyword and records its evidence"
+    },
+    {
+      "anchor": "test/pg.test.mjs#plan impact: does not recall from a keyword substring in a Header file name"
+    },
+    {
+      "anchor": "test/pg.test.mjs#plan impact: combines a text hit with a camel-case symbol hit"
+    },
+    {
+      "anchor": "test/pg.test.mjs#plan impact: does not match cors inside discord"
     },
     {
       "anchor": "test/pg.test.mjs#plan impact: unrelated steps do not recall a source solution"
@@ -86,11 +98,15 @@
     "core/capture.mjs#captureSolution",
     "core/plan-cli.mjs#solutionSourcePath",
     "core/plan-cli.mjs#solutionSourceLabel",
-    "core/plan-cli.mjs#solutionSearchText",
+    "core/plan-cli.mjs#solutionTokens",
+    "core/plan-cli.mjs#hasTokenSequence",
     "core/plan-cli.mjs#readSolutions",
     "core/plan-cli.mjs#matchSolutions",
     "test/pg.test.mjs#capture solution: records approach, keywords, stacks and source",
     "test/pg.test.mjs#plan impact: recalls a source solution by keyword and records its evidence",
+    "test/pg.test.mjs#plan impact: does not recall from a keyword substring in a Header file name",
+    "test/pg.test.mjs#plan impact: combines a text hit with a camel-case symbol hit",
+    "test/pg.test.mjs#plan impact: does not match cors inside discord",
     "test/pg.test.mjs#plan impact: unrelated steps do not recall a source solution",
     "test/pg.test.mjs#plan impact: matching stack ranks a source solution first",
     "test/pg.test.mjs#plan impact: missing solution source warns once",
@@ -124,11 +140,15 @@
       "extra": [
         "core/plan-cli.mjs#solutionSourcePath",
         "core/plan-cli.mjs#solutionSourceLabel",
-        "core/plan-cli.mjs#solutionSearchText",
+        "core/plan-cli.mjs#solutionTokens",
+        "core/plan-cli.mjs#hasTokenSequence",
         "core/plan-cli.mjs#readSolutions",
         "core/plan-cli.mjs#matchSolutions",
         "test/pg.test.mjs#capture solution: records approach, keywords, stacks and source",
         "test/pg.test.mjs#plan impact: recalls a source solution by keyword and records its evidence",
+        "test/pg.test.mjs#plan impact: does not recall from a keyword substring in a Header file name",
+        "test/pg.test.mjs#plan impact: combines a text hit with a camel-case symbol hit",
+        "test/pg.test.mjs#plan impact: does not match cors inside discord",
         "test/pg.test.mjs#plan impact: unrelated steps do not recall a source solution",
         "test/pg.test.mjs#plan impact: matching stack ranks a source solution first",
         "test/pg.test.mjs#plan impact: missing solution source warns once",
@@ -137,7 +157,7 @@
       ]
     }
   },
-  "force": null,
+  "force": "correction-1 solution recall fixes",
   "planChanged": false,
   "anchorDifference": null
 }

@@ -2510,6 +2510,73 @@ test('plan impact: recalls a source solution by keyword and records its evidence
   }
 });
 
+test('plan impact: does not recall from a keyword substring in a Header file name', async () => {
+  const sourceDir = await mkdtemp(join(tmpdir(), 'graph-solution-source-'));
+  const f = await graphFixture({ graphConfig: { solutionSources: [sourceDir] } });
+  try {
+    await writeFile(join(sourceDir, 'header.json'), JSON.stringify({
+      id: 'header', title: 'Header handling', problem: 'header', keywords: ['header'],
+      stacks: [], anchors: [], evidence: [], status: 'candidate', source: 'source-project',
+    }));
+    await planFixture(f, { delta: { add: [], modify: [], remove: [] } });
+    await writeFile(join(f.root, '.graph', 'plans', 'p', 'plan.json'), JSON.stringify({
+      id: 'p', goal: 'Tighten the sticky menu spacing',
+      steps: [{ n: 1, delta: { add: [], modify: ['src/components/Header.jsx#Header'], remove: [] } }],
+    }));
+    await planMain(['impact', 'p', '--root', f.root]);
+    const impact = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    assert.deepEqual(impact.solutions, []);
+  } finally {
+    await closeFixture(f);
+    await rm(sourceDir, { recursive: true, force: true });
+  }
+});
+
+test('plan impact: combines a text hit with a camel-case symbol hit', async () => {
+  const sourceDir = await mkdtemp(join(tmpdir(), 'graph-solution-source-'));
+  const f = await graphFixture({ graphConfig: { solutionSources: [sourceDir] } });
+  try {
+    await writeFile(join(sourceDir, 'cors.json'), JSON.stringify({
+      id: 'cors', title: 'Cross-origin downloads', problem: 'downloads', keywords: ['cors', 'download'],
+      stacks: [], anchors: [], evidence: [], status: 'candidate', source: 'source-project',
+    }));
+    await planFixture(f, { delta: { add: [], modify: [], remove: [] } });
+    await writeFile(join(f.root, '.graph', 'plans', 'p', 'plan.json'), JSON.stringify({
+      id: 'p', goal: 'Add download handling',
+      steps: [{ n: 1, delta: { add: [], modify: ['src/policies.mjs#CorsPolicy'], remove: [] } }],
+    }));
+    await planMain(['impact', 'p', '--root', f.root]);
+    const impact = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    assert.equal(impact.solutions[0].id, 'cors');
+    assert.deepEqual(impact.solutions[0].matched, ['download', 'cors']);
+  } finally {
+    await closeFixture(f);
+    await rm(sourceDir, { recursive: true, force: true });
+  }
+});
+
+test('plan impact: does not match cors inside discord', async () => {
+  const sourceDir = await mkdtemp(join(tmpdir(), 'graph-solution-source-'));
+  const f = await graphFixture({ graphConfig: { solutionSources: [sourceDir] } });
+  try {
+    await writeFile(join(sourceDir, 'cors.json'), JSON.stringify({
+      id: 'cors', title: 'Cross-origin policy', problem: 'cors', keywords: ['cors'],
+      stacks: [], anchors: [], evidence: [], status: 'candidate', source: 'source-project',
+    }));
+    await planFixture(f, { delta: { add: [], modify: [], remove: [] } });
+    await writeFile(join(f.root, '.graph', 'plans', 'p', 'plan.json'), JSON.stringify({
+      id: 'p', goal: 'Handle discord notifications',
+      steps: [{ n: 1, delta: { add: [], modify: [], remove: [] } }],
+    }));
+    await planMain(['impact', 'p', '--root', f.root]);
+    const impact = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    assert.deepEqual(impact.solutions, []);
+  } finally {
+    await closeFixture(f);
+    await rm(sourceDir, { recursive: true, force: true });
+  }
+});
+
 test('plan impact: unrelated steps do not recall a source solution', async () => {
   const sourceDir = await mkdtemp(join(tmpdir(), 'graph-solution-source-'));
   const f = await graphFixture({ graphConfig: { solutionSources: [sourceDir], stacks: ['react'] } });
@@ -2583,6 +2650,7 @@ test('plan impact: own-repository anchor recall still works', async () => {
     const impact = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
     assert.equal(impact.solutions[0].id, 'own');
     assert.deepEqual(impact.solutions[0].matched, ['anchor:src.ts#target']);
+    assert.equal(impact.solutions[0].score, 20);
   } finally { await closeFixture(f); }
 });
 
