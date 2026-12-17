@@ -31,7 +31,8 @@ function isTest(symbol, config = {}) {
 }
 
 function isConstructor(symbol) {
-  return symbol.kind === 'Method' && symbol.className && symbol.name === symbol.className;
+  return symbol.kind === 'Method' &&
+    (symbol.name === 'constructor' || (symbol.className && symbol.name === symbol.className));
 }
 
 function isDistinct(a, b, twins) {

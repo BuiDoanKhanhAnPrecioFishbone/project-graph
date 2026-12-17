@@ -837,6 +837,20 @@ test('dups: dup.exclude and C# constructors are skipped', () => {
   assert.equal(auditDuplicates([constructor, existing], { dup: { minLines: 4 } }).length, 0);
 });
 
+test('dups: TS class constructors are never duplicate candidates', () => {
+  const source = (name) => `export class ${name} extends Error {
+  constructor(message) {
+    super(message);
+    this.name = '${name}';
+  }
+}`;
+  const first = tsSymbols('first.ts', source('FirstError')).find((symbol) => symbol.kind === 'Method');
+  const second = tsSymbols('second.ts', source('SecondError')).find((symbol) => symbol.kind === 'Method');
+  assert.equal(first.name, 'constructor');
+  assert.equal(second.name, 'constructor');
+  assert.equal(findDuplicates([{ ...first, change: 'added' }], [second], { dup: { minLines: 4 } }).length, 0);
+});
+
 test('dups: symbols under minLines and test files are ignored', () => {
   const result = findDuplicates([dupSymbol('new', ['a', 'b'], { lines: 2, filePath: 'x.test.ts' })], [dupSymbol('old', ['a', 'b'])], { dup: { minLines: 4 } }, { groups: [], distinct: [] }, null);
   assert.equal(result.length, 0);
