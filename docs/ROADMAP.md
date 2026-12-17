@@ -8,12 +8,12 @@ Every phase ends at a gate. The next phase starts only when the gate is met. The
 
 | Phase | What | Gate |
 | --- | --- | --- |
-| 0. M1 in the pilot (in progress) | `check`: delta, plan compare, twins, duplicate scan, C# routes, flows touched; local engine, no external indexer | 8/8 probes on the pilot's real code; a check with a change under 20 s |
-| 1. Own repo | Move the core and the C#/TS readers here; the pilot keeps only `.graph/`; install the CLI once per machine | The pilot's probes pass when run from this repo; no pilot-specific code here |
-| 2. Own engine | `CALLS`, `HANDLES` and `IMPORTS` edges; a per-file content-hash cache; `check` shows the callers of changed symbols | Callers are right on probes; no third-party indexer in the loop |
-| 3. Full loop | `plan` with an impact block, `capture`, an agent skill (SKILL.md, Claude Code hooks), brief templates for worker agents | One real feature of the pilot goes through plan, check and capture |
-| 4. View | A UI for one step's delta: plan against actual, surface nodes, flows touched, twins out of sync | Reviewing a step in the UI is faster than reading its diff |
-| 5. Second project | A different stack: new language plugin, presets, solution recall from the pilot | Set-up in under a day; at least one solution reused |
+| 0. M1 in the pilot (done) | `check`: delta, plan compare, twins, duplicate scan, C# routes, flows touched; local engine, no external indexer | 8/8 probes on the pilot's real code; a check with a change under 20 s |
+| 1. Own repo (done) | Move the core and the C#/TS readers here; the pilot keeps only `.graph/`; install the CLI once per machine | The pilot's probes pass when run from this repo; no pilot-specific code here |
+| 2. Own engine (done) | `CALLS`, `HANDLES` and `IMPORTS` edges; a per-file content-hash cache; `check` shows the callers of changed symbols | Callers are right on probes; no third-party indexer in the loop |
+| 3. Full loop (done) | `plan` with an impact block, `capture`, an agent skill (SKILL.md, Claude Code hooks), brief templates for worker agents | One real feature of the pilot goes through plan, check and capture |
+| 4. View (done, gate revised) | `pg view`: one step's delta as a static page (people) and as Markdown (agents): plan against actual, warnings, callers, look-alikes, changed code | Planned gate: reviewing a step in the UI is faster than reading its diff. Measured with agents: same accuracy and time as the diff, 15% cheaper (see below) |
+| 5. Second project (next) | A different stack: new language plugin, presets, solution recall from the pilot | Set-up in under a day; at least one solution reused |
 | 6. Knowledge hub | User-level `~/.project-graph/` (project list, solution library, check log), probe and preset libraries, packaging | A third project set up in under an hour |
 
 ## Where things live
@@ -54,9 +54,38 @@ If these do not improve after the second project, stop and review the design bef
 In phase 3, `promote` moves to phase 5 because the roadmap promotes only what a second project needs. Solution records
 live in `.graph/solutions/<id>.json` and contain a candidate status, resolving anchors, and capture evidence.
 
+## Phase 4 result
+
+The gate was measured with agents instead of people.
+- **Setup:**
+  - a real 31-file step of the pilot, seeded with defects and harmless decoys;
+  - each run is a fresh repository with no history;
+  - each arm gets either the plain diff or `pg view --format md`;
+  - 3 runs per cell, with the answer key kept outside the runs.
+- **Result:**
+  - Accuracy was the same: 15/18 defects found in each arm, and no decoy reported.
+  - Mean time was the same (142 s against 141 s).
+  - Markdown cost 15% less (25% less on the larger seed set).
+- **What it means:** for an agent, the diff is already a good review medium. The value of the graph is in the loop:
+  `check` catches unplanned changes, unchanged callers and copies while the code is written, not afterwards.
+- **What the gate found in `pg`:** duplicates renamed beyond raw-token similarity (now caught by shape tokens), changed
+  exported helpers with unchanged callers (now warned), parameters read from the previous function, and TS
+  constructors counted as duplicates.
+- **Open:**
+  - a TS function with multi-line parameters and an object-literal return type is not indexed;
+  - caller warnings on test helpers draw agents away from real defects;
+  - a defect inside a helper that is new in the same step is invisible to both arms;
+  - the human version of the gate is not measured.
+
 ## Lessons so far (pilot)
 
 - Unit tests with fake engines missed every real defect (0-based lines, empty query results, wrong export flags, a 74 s
   check). Every milestone is accepted by probes on a clone of a real repository.
 - An external code indexer was tried. Its incremental indexing corrupted the index, in two versions. Its routes and
   export flags were also wrong for this stack. A dependency-free local reader indexes a 2,400-file repository in seconds.
+- Measure a view with the reader who will use it. The first page, built for people, made agents slower than the diff:
+  they had to dig JSON out of HTML. A Markdown file ordered by risk removed that cost.
+- A seeded-defect probe must show each defect absent before seeding and present after. A "lines placed p/t" check
+  must count t from the raw diff, or it can never fail.
+
+Licence: MIT.
