@@ -542,7 +542,7 @@ export function indexTs(rel, raw) {
     if (between.includes(';') || /\n\s*(const|let|var|function|export|return)\b/.test(between)) continue;
     const trimmed = between.trim();
     const directArrow = /^(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::[\s\S]+)?$/.test(trimmed);
-    const hookArrow = /^use[A-Z][\w$]*\s*\(\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*$/.test(trimmed);
+    const hookArrow = /^use[A-Z][\w$]*\s*\(\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::[\s\S]+)?$/.test(trimmed);
     if (!directArrow && !hookArrow) continue;
     let b = arrow + 2;
     while (b < F.n && /\s/.test(code[b])) b++;

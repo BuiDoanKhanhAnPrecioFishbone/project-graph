@@ -2997,6 +2997,15 @@ test('phase 4 correction: hook-wrapped arrows and functions are nested symbols',
   const mapped = useCustomHook(function mapItems() {
     return items.map((item) => item.id);
   }, []);
+  const load = useCallback(async (): Promise<Doc | null> => {
+    return null;
+  }, []);
+  const sectionCount = useCallback((key: Key): number => {
+    return key.length;
+  }, []);
+  const freeValue = useCallback((value: string): Option => ({
+    value,
+  }), []);
   const selected = items.find((item) => item.active);
   return <div><span>{filtered.length}</span></div>;
 }
@@ -3007,8 +3016,11 @@ test('phase 4 correction: hook-wrapped arrows and functions are nested symbols',
   assert.ok(names.includes('filtered'));
   assert.ok(names.includes('watched'));
   assert.ok(names.includes('mapped'));
+  assert.ok(names.includes('load'));
+  assert.ok(names.includes('sectionCount'));
+  assert.ok(names.includes('freeValue'));
   assert.equal(symbols.some((symbol) => symbol.name === 'selected'), false);
-  assert.equal(symbols.find((symbol) => symbol.name === 'Component').endLine, 11);
+  assert.equal(symbols.find((symbol) => symbol.name === 'Component').endLine, 20);
 });
 
 test('skill: pg checks are scoped to this task and changed files', async () => {
