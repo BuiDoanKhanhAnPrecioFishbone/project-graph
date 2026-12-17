@@ -66,23 +66,11 @@ function matchingOpenParen(safe, close) {
   return -1;
 }
 
-function matchingCloseParen(safe, open) {
+function matchingCloseParen(safe, open, openCharacter = '(', closeCharacter = ')') {
   let depth = 0;
   for (let index = open; index < safe.length; index++) {
-    if (safe[index] === '(') depth++;
-    else if (safe[index] === ')') {
-      depth--;
-      if (depth === 0) return index;
-    }
-  }
-  return -1;
-}
-
-function matchingCloseAngle(text, open) {
-  let depth = 0;
-  for (let index = open; index < text.length; index++) {
-    if (text[index] === '<') depth++;
-    else if (text[index] === '>' && text[index - 1] !== '=') {
+    if (safe[index] === openCharacter) depth++;
+    else if (safe[index] === closeCharacter && safe[index - 1] !== '=') {
       depth--;
       if (depth === 0) return index;
     }
@@ -103,7 +91,7 @@ function hookCallOpen(text, start) {
   cursor += hook.length;
   cursor = skipWhitespace(text, cursor);
   if (text[cursor] === '<') {
-    const genericClose = matchingCloseAngle(text, cursor);
+    const genericClose = matchingCloseParen(text, cursor, '<', '>');
     if (genericClose < 0) return -1;
     cursor = skipWhitespace(text, genericClose + 1);
   }
