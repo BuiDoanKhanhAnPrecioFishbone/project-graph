@@ -1,0 +1,345 @@
+{
+  "id": "t0203-correction-1",
+  "step": 1,
+  "time": "2026-12-17T18:19:23.103Z",
+  "base": "342235cc8d8c3183d3f1a5bfccf81807aae55a45",
+  "head": "f070a5f536af4af1006907dc6f5ad6a8cc79ae8b",
+  "baseSha": "342235cc8d8c3183d3f1a5bfccf81807aae55a45",
+  "headSha": "f070a5f536af4af1006907dc6f5ad6a8cc79ae8b",
+  "dirty": false,
+  "dirtyTree": false,
+  "checkExitCode": 1,
+  "checkExit": 1,
+  "checkSeconds": 0.2,
+  "planned": [
+    {
+      "anchor": "bin/pg.mjs#usage",
+      "kind": "Function",
+      "filePath": "bin/pg.mjs",
+      "startLine": 17,
+      "endLine": 28,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "bin/pg.mjs#usage"
+    },
+    {
+      "anchor": "core/delta.mjs#surfaceNode",
+      "kind": "Function",
+      "filePath": "core/delta.mjs",
+      "startLine": 57,
+      "endLine": 76,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/delta.mjs#surfaceNode"
+    },
+    {
+      "anchor": "core/dups-cli.mjs#runAudit",
+      "kind": "Function",
+      "filePath": "core/dups-cli.mjs",
+      "startLine": 20,
+      "endLine": 34,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/dups-cli.mjs#runAudit"
+    },
+    {
+      "anchor": "core/dups-cli.mjs#main",
+      "kind": "Function",
+      "filePath": "core/dups-cli.mjs",
+      "startLine": 36,
+      "endLine": 57,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/dups-cli.mjs#main"
+    },
+    {
+      "anchor": "core/dups.mjs#findDuplicates",
+      "kind": "Function",
+      "filePath": "core/dups.mjs",
+      "startLine": 72,
+      "endLine": 132,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/dups.mjs#findDuplicates"
+    },
+    {
+      "anchor": "core/dups.mjs#auditDuplicates",
+      "kind": "Function",
+      "filePath": "core/dups.mjs",
+      "startLine": 134,
+      "endLine": 197,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/dups.mjs#auditDuplicates"
+    },
+    {
+      "anchor": "core/engine-local.mjs#routeMatches",
+      "kind": "Function",
+      "filePath": "core/engine-local.mjs",
+      "startLine": 41,
+      "endLine": 64,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/engine-local.mjs#routeMatches"
+    },
+    {
+      "anchor": "core/init.mjs#formatInitSummary",
+      "kind": "Function",
+      "filePath": "core/init.mjs",
+      "startLine": 241,
+      "endLine": 261,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/init.mjs#formatInitSummary"
+    },
+    {
+      "anchor": "core/init.mjs#initProject",
+      "kind": "Function",
+      "filePath": "core/init.mjs",
+      "startLine": 263,
+      "endLine": 297,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/init.mjs#initProject"
+    },
+    {
+      "anchor": "core/plan.mjs#anchorMatches",
+      "kind": "Function",
+      "filePath": "core/plan.mjs",
+      "startLine": 31,
+      "endLine": 40,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/plan.mjs#anchorMatches"
+    },
+    {
+      "anchor": "core/twins.mjs#mirrorCounterparts",
+      "kind": "Function",
+      "filePath": "core/twins.mjs",
+      "startLine": 7,
+      "endLine": 15,
+      "change": "added",
+      "status": "planned",
+      "plannedAnchor": "core/twins.mjs#mirrorCounterparts"
+    },
+    {
+      "anchor": "core/twins.mjs#twinGroupForAnchor",
+      "kind": "Function",
+      "filePath": "core/twins.mjs",
+      "startLine": 17,
+      "endLine": 21,
+      "change": "added",
+      "status": "planned",
+      "plannedAnchor": "core/twins.mjs#twinGroupForAnchor"
+    },
+    {
+      "anchor": "core/twins.mjs#areTwinAnchors",
+      "kind": "Function",
+      "filePath": "core/twins.mjs",
+      "startLine": 23,
+      "endLine": 30,
+      "change": "added",
+      "status": "planned",
+      "plannedAnchor": "core/twins.mjs#areTwinAnchors"
+    },
+    {
+      "anchor": "core/twins.mjs#compareTwins",
+      "kind": "Function",
+      "filePath": "core/twins.mjs",
+      "startLine": 32,
+      "endLine": 78,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/twins.mjs#compareTwins"
+    }
+  ],
+  "actual": [
+    {
+      "anchor": "bin/pg.mjs#usage"
+    },
+    {
+      "anchor": "core/delta.mjs#surfaceNode"
+    },
+    {
+      "anchor": "core/dups-cli.mjs#runAudit"
+    },
+    {
+      "anchor": "core/dups-cli.mjs#main"
+    },
+    {
+      "anchor": "core/dups.mjs#findDuplicates"
+    },
+    {
+      "anchor": "core/dups.mjs#auditDuplicates"
+    },
+    {
+      "anchor": "core/engine-local.mjs#routeMatches"
+    },
+    {
+      "anchor": "core/init.mjs#formatInitSummary"
+    },
+    {
+      "anchor": "core/init.mjs#initProject"
+    },
+    {
+      "anchor": "core/plan.mjs#anchorMatches"
+    },
+    {
+      "anchor": "core/twins.mjs#mirrorCounterparts"
+    },
+    {
+      "anchor": "core/twins.mjs#twinGroupForAnchor"
+    },
+    {
+      "anchor": "core/twins.mjs#areTwinAnchors"
+    },
+    {
+      "anchor": "core/twins.mjs#compareTwins"
+    },
+    {
+      "anchor": "core/delta.mjs#escapeRegex"
+    },
+    {
+      "anchor": "core/dups-cli.mjs#parseArgs"
+    },
+    {
+      "anchor": "core/dups.mjs#twinGroup"
+    },
+    {
+      "anchor": "core/engine-local.mjs#matches"
+    },
+    {
+      "anchor": "core/plan.mjs#escapeRegex"
+    },
+    {
+      "anchor": "core/plan.mjs#routePathRegex"
+    },
+    {
+      "anchor": "core/twins.mjs#anchorParts"
+    },
+    {
+      "anchor": "test/pg.test.mjs#plan: React Router wildcards, params, optional segments and regex literals are safe"
+    },
+    {
+      "anchor": "test/pg.test.mjs#twins: mirror folders pair only the matching relative anchor"
+    },
+    {
+      "anchor": "test/pg.test.mjs#twins: mirror folders report a missing counterpart"
+    },
+    {
+      "anchor": "test/pg.test.mjs#dups: declared twin pairs are hidden by default and shown with includeTwins"
+    },
+    {
+      "anchor": "test/pg.test.mjs#source"
+    }
+  ],
+  "plannedAnchors": [
+    "core/twins.mjs#mirrorCounterparts",
+    "core/twins.mjs#twinGroupForAnchor",
+    "core/twins.mjs#areTwinAnchors",
+    "core/plan.mjs#anchorMatches",
+    "core/engine-local.mjs#routeMatches",
+    "core/delta.mjs#surfaceNode",
+    "core/twins.mjs#compareTwins",
+    "core/dups.mjs#auditDuplicates",
+    "core/dups.mjs#findDuplicates",
+    "core/dups-cli.mjs#runAudit",
+    "core/dups-cli.mjs#main",
+    "bin/pg.mjs#usage",
+    "core/init.mjs#formatInitSummary",
+    "core/init.mjs#initProject"
+  ],
+  "actualAnchors": [
+    "bin/pg.mjs#usage",
+    "core/delta.mjs#surfaceNode",
+    "core/dups-cli.mjs#runAudit",
+    "core/dups-cli.mjs#main",
+    "core/dups.mjs#findDuplicates",
+    "core/dups.mjs#auditDuplicates",
+    "core/engine-local.mjs#routeMatches",
+    "core/init.mjs#formatInitSummary",
+    "core/init.mjs#initProject",
+    "core/plan.mjs#anchorMatches",
+    "core/twins.mjs#mirrorCounterparts",
+    "core/twins.mjs#twinGroupForAnchor",
+    "core/twins.mjs#areTwinAnchors",
+    "core/twins.mjs#compareTwins",
+    "core/delta.mjs#escapeRegex",
+    "core/dups-cli.mjs#parseArgs",
+    "core/dups.mjs#twinGroup",
+    "core/engine-local.mjs#matches",
+    "core/plan.mjs#escapeRegex",
+    "core/plan.mjs#routePathRegex",
+    "core/twins.mjs#anchorParts",
+    "test/pg.test.mjs#plan: React Router wildcards, params, optional segments and regex literals are safe",
+    "test/pg.test.mjs#twins: mirror folders pair only the matching relative anchor",
+    "test/pg.test.mjs#twins: mirror folders report a missing counterpart",
+    "test/pg.test.mjs#dups: declared twin pairs are hidden by default and shown with includeTwins",
+    "test/pg.test.mjs#source"
+  ],
+  "plannedNotDone": [],
+  "warnings": [
+    "caller not reviewed: bin/pg.mjs#usage is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/delta.mjs#surfaceNode is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/dups.mjs#findDuplicates is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/engine-local.mjs#routeMatches is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/init.mjs#initProject is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/plan.mjs#anchorMatches is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/twins.mjs#compareTwins is called by 1 unchanged surface nodes"
+  ],
+  "twinWarnings": [],
+  "duplicateWarnings": [],
+  "callerWarnings": [
+    "caller not reviewed: bin/pg.mjs#usage is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/delta.mjs#surfaceNode is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/dups.mjs#findDuplicates is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/engine-local.mjs#routeMatches is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/init.mjs#initProject is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/plan.mjs#anchorMatches is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/twins.mjs#compareTwins is called by 1 unchanged surface nodes"
+  ],
+  "flowsTouched": [],
+  "prediction": {
+    "flows": {
+      "hit": [],
+      "missed": [],
+      "extra": []
+    },
+    "anchors": {
+      "hit": [
+        "core/twins.mjs#mirrorCounterparts",
+        "core/twins.mjs#twinGroupForAnchor",
+        "core/twins.mjs#areTwinAnchors",
+        "core/plan.mjs#anchorMatches",
+        "core/engine-local.mjs#routeMatches",
+        "core/delta.mjs#surfaceNode",
+        "core/twins.mjs#compareTwins",
+        "core/dups.mjs#auditDuplicates",
+        "core/dups.mjs#findDuplicates",
+        "core/dups-cli.mjs#runAudit",
+        "core/dups-cli.mjs#main",
+        "bin/pg.mjs#usage",
+        "core/init.mjs#formatInitSummary",
+        "core/init.mjs#initProject"
+      ],
+      "missed": [],
+      "extra": [
+        "core/delta.mjs#escapeRegex",
+        "core/dups-cli.mjs#parseArgs",
+        "core/dups.mjs#twinGroup",
+        "core/engine-local.mjs#matches",
+        "core/plan.mjs#escapeRegex",
+        "core/plan.mjs#routePathRegex",
+        "core/twins.mjs#anchorParts",
+        "test/pg.test.mjs#plan: React Router wildcards, params, optional segments and regex literals are safe",
+        "test/pg.test.mjs#twins: mirror folders pair only the matching relative anchor",
+        "test/pg.test.mjs#twins: mirror folders report a missing counterpart",
+        "test/pg.test.mjs#dups: declared twin pairs are hidden by default and shown with includeTwins",
+        "test/pg.test.mjs#source"
+      ]
+    }
+  },
+  "force": null,
+  "planChanged": false,
+  "anchorDifference": null
+}
