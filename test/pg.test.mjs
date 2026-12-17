@@ -555,6 +555,126 @@ test('dups: a C# copy with every parameter and local renamed is flagged by shape
   assert.ok(result[0].shape >= 0.75);
 });
 
+test('shape: parameters are placeholders when the function has a return type', () => {
+  const oldSource = `function numberReturn(current, saved): number {
+  const total = current === saved ? 1 : 0;
+  return total;
+}
+function genericReturn(current, saved): Promise<Map<string, T>> {
+  const result = current ? saved : current;
+  return Promise.resolve(new Map([['value', result]]));
+}
+function unionReturn(current, saved): string | null {
+  const result = current || saved;
+  return result;
+}
+const arrowReturn = (current, saved): string | null => {
+  const result = current ? saved : null;
+  return result;
+};
+`;
+  const newSource = `function numberReturn(next, previous): number {
+  const amount = next === previous ? 1 : 0;
+  return amount;
+}
+function genericReturn(next, previous): Promise<Map<string, T>> {
+  const value = next ? previous : next;
+  return Promise.resolve(new Map([['value', value]]));
+}
+function unionReturn(next, previous): string | null {
+  const value = next || previous;
+  return value;
+}
+const arrowReturn = (next, previous): string | null => {
+  const value = next ? previous : null;
+  return value;
+};
+`;
+  for (const name of ['numberReturn', 'genericReturn', 'unionReturn', 'arrowReturn']) {
+    const oldSymbol = tsSymbols('old.ts', oldSource).find((symbol) => symbol.name === name);
+    const newSymbol = tsSymbols('new.ts', newSource).find((symbol) => symbol.name === name);
+    assert.deepEqual(newSymbol.bodyShapeTokens, oldSymbol.bodyShapeTokens, name);
+  }
+});
+
+test('shape: for-of and for-in variables are placeholders', () => {
+  const oldSymbol = tsSymbols('old.ts', `function collect(entries, pairs) {
+  let total = 0;
+  for (const entry of entries) total += 1;
+  for (const [key, value] in pairs) total += 1;
+  return total;
+}`).find((symbol) => symbol.name === 'collect');
+  const newSymbol = tsSymbols('new.ts', `function collect(items, records) {
+  let count = 0;
+  for (const candidate of items) count += 1;
+  for (const [name, item] in records) count += 1;
+  return count;
+}`).find((symbol) => symbol.name === 'collect');
+  assert.deepEqual(newSymbol.bodyShapeTokens, oldSymbol.bodyShapeTokens);
+});
+
+test('shape: a recursive call to the symbol own name is a placeholder', () => {
+  const oldSymbol = tsSymbols('old.ts', `function countChanges(current) {
+  if (current.length === 0) return 0;
+  return 1 + countChanges(current.slice(1));
+}`).find((symbol) => symbol.name === 'countChanges');
+  const newSymbol = tsSymbols('new.ts', `function countDifferences(next) {
+  if (next.length === 0) return 0;
+  return 1 + countDifferences(next.slice(1));
+}`).find((symbol) => symbol.name === 'countDifferences');
+  assert.deepEqual(newSymbol.bodyShapeTokens, oldSymbol.bodyShapeTokens);
+});
+
+test('dups: a renamed copy of a recursive counting function is flagged by shape', () => {
+  const oldSymbol = tsSymbols('old.ts', `function countChanges(current, saved) {
+  const fields = new Set([...current.keys(), ...saved.keys()]);
+  let count = 0;
+  for (const field of fields) {
+    const left = current.get(field);
+    const right = saved.get(field);
+    const changed = !isEmptyLeaf(left) && !isEmptyLeaf(right) && left !== right;
+    if (changed) count += 1;
+  }
+  return count + (fields.size > 0 && fields.has('value') ? countChanges(current, saved) : 0);
+}`).find((symbol) => symbol.name === 'countChanges');
+  const newSymbol = tsSymbols('new.ts', `function countDifferences(next, previous) {
+  const keys = new Set([...next.keys(), ...previous.keys()]);
+  let total = 0;
+  for (const key of keys) {
+    const a = next.get(key);
+    const b = previous.get(key);
+    const changed = !isBlank(a) && !isBlank(b) && a !== b;
+    if (changed) total += 1;
+  }
+  return total + (keys.size > 0 && keys.has('value') ? countDifferences(next, previous) : 0);
+}`).find((symbol) => symbol.name === 'countDifferences');
+  const result = findDuplicates([{ ...newSymbol, change: 'added' }], [oldSymbol], { dup: { minLines: 4 } });
+  assert.equal(result.length, 1);
+  assert.ok(result[0].shape >= 0.9, result[0].shape);
+});
+
+test('shape: C# generic return, foreach variables and recursive names are placeholders', () => {
+  const oldSymbol = csharpFacts('old.cs', `public class Counter {
+  public Dictionary<string, int> Count<T>(IEnumerable<T> current, IEnumerable<T> saved) {
+    var total = 0;
+    foreach (var item in current) {
+      total += item == null ? 0 : 1;
+    }
+    return total > 0 ? Count(saved, current) : new Dictionary<string, int>();
+  }
+}`).symbols.find((symbol) => symbol.name === 'Count');
+  const newSymbol = csharpFacts('new.cs', `public class Counter {
+  public Dictionary<string, int> Measure<T>(IEnumerable<T> next, IEnumerable<T> previous) {
+    var amount = 0;
+    foreach (var candidate in next) {
+      amount += candidate == null ? 0 : 1;
+    }
+    return amount > 0 ? Measure(previous, next) : new Dictionary<string, int>();
+  }
+}`).symbols.find((symbol) => symbol.name === 'Measure');
+  assert.deepEqual(newSymbol.bodyShapeTokens, oldSymbol.bodyShapeTokens);
+});
+
 test('dups: same shape but different called functions is not flagged', () => {
   const left = tsSymbols('left.ts', `function left(value) {
   const first = a.save(value);

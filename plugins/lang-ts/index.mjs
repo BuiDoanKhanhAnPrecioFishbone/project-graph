@@ -8,7 +8,7 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'ts';
-export const version = '11';
+export const version = '12';
 export const extensions = ['.ts', '.tsx', '.js', '.mjs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
@@ -52,13 +52,17 @@ function parameterNames(text) {
   return splitParams(text).flatMap(namesFromPattern);
 }
 
-function declaredNames(raw, safe, start, end) {
+function declaredNames(raw, safe, start, end, symbolName = null) {
   const names = new Set();
+  if (symbolName) names.add(symbolName);
   const prefix = safe.slice(0, start);
-  const signatures = [...prefix.matchAll(/\(([^()]*)\)\s*(?:=>|\{|$)/g)];
+  const signatures = [...prefix.matchAll(/\(([^()]*)\)\s*(?:(?::\s*[^{}]*?)?\s*(?:=>|\{)|(?::\s*[^{}]*)?$)/g)];
   const signature = signatures.at(-1);
   if (signature) for (const name of parameterNames(signature[1])) names.add(name);
   const region = safe.slice(start, end);
+  for (const match of region.matchAll(/\bfor\s*\(\s*(?:const|let|var)\s+(.+?)\s+(?:of|in)\b/g)) {
+    for (const name of namesFromPattern(match[1])) names.add(name);
+  }
   for (const match of region.matchAll(/\b(?:const|let|var)\s+([^;\n]+?)(?=\s*(?:=|;|$))/g)) {
     for (const name of namesFromPattern(match[1])) names.add(name);
   }
@@ -123,8 +127,8 @@ function lexicalTokens(raw, start, end) {
   return result;
 }
 
-function bodyShapeTokens(raw, safe, start, end) {
-  const declared = declaredNames(raw, safe, start, end);
+function bodyShapeTokens(raw, safe, start, end, symbolName = null) {
+  const declared = declaredNames(raw, safe, start, end, symbolName);
   const placeholders = new Map();
   let next = 1;
   const result = [];
@@ -185,7 +189,7 @@ function typeSymbols(rel, raw, safe) {
     const endLine = lineAt(raw, end);
     symbols.push({
       name, kind, filePath: rel, startLine, endLine, lines: endLine - startLine + 1,
-      bodyTokens: bodyTokens(safe, start, end), bodyShapeTokens: bodyShapeTokens(raw, safe, start, end),
+      bodyTokens: bodyTokens(safe, start, end), bodyShapeTokens: bodyShapeTokens(raw, safe, start, end, name),
     });
   }
   return symbols;
@@ -216,7 +220,7 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
       lines: endLine - startLine + 1,
       isExported: /^\s*export\b/.test(definition) || new RegExp(`\\bexport\\s*\\{[^}]*\\b${fn.name}\\b`).test(raw),
       bodyTokens: bodyTokens(safe, start, end),
-      bodyShapeTokens: bodyShapeTokens(raw, safe, start, end),
+      bodyShapeTokens: bodyShapeTokens(raw, safe, start, end, fn.name),
     });
   }
   for (const object of idx.objects) {
@@ -225,7 +229,7 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
         name: member.name, kind: 'Method', className: object.name, filePath: rel,
         startLine: member.line, endLine: member.endLine, lines: member.endLine - member.line + 1,
         bodyTokens: bodyTokens(safe, member.pos, member.end),
-        bodyShapeTokens: bodyShapeTokens(raw, safe, member.pos, member.end),
+        bodyShapeTokens: bodyShapeTokens(raw, safe, member.pos, member.end, member.name),
       });
     }
   }

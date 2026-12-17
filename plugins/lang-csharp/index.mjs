@@ -11,7 +11,7 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'csharp';
-export const version = '16';
+export const version = '17';
 export const extensions = ['.cs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
@@ -23,8 +23,9 @@ function parameterNames(text) {
   return parseParamList(text).map((param) => param.name);
 }
 
-function declaredNames(safe, start, end) {
+function declaredNames(safe, start, end, symbolName = null) {
   const names = new Set();
+  if (symbolName) names.add(symbolName);
   const prefix = safe.slice(0, start);
   const signatures = [...prefix.matchAll(/\(([^()]*)\)\s*(?:where\b[^{}]*?)?(?:\{|=>|$)/g)];
   const signature = signatures.at(-1);
@@ -99,8 +100,8 @@ function lexicalTokens(raw, start, end) {
   return result;
 }
 
-function bodyShapeTokens(raw, safe, start, end) {
-  const declared = declaredNames(safe, start, end);
+function bodyShapeTokens(raw, safe, start, end, symbolName = null) {
+  const declared = declaredNames(safe, start, end, symbolName);
   const placeholders = new Map();
   let next = 1;
   const result = [];
@@ -135,7 +136,7 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
       startLine: method.startLine, endLine: method.endLine,
       lines: method.endLine - method.startLine + 1, mods: method.mods, attrs: method.attrs,
       isStatic: method.isStatic,
-      bodyTokens: bodyTokens(safe, start, end), bodyShapeTokens: bodyShapeTokens(raw, safe, start, end),
+      bodyTokens: bodyTokens(safe, start, end), bodyShapeTokens: bodyShapeTokens(raw, safe, start, end, method.name),
     });
   }
   for (const route of idx.routes) {
