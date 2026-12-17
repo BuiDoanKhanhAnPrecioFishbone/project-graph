@@ -14,7 +14,7 @@ import { comparePlan } from '../core/plan.mjs';
 import { compareTwins } from '../core/twins.mjs';
 import { runCheck } from '../core/check.mjs';
 import { createLocalEngine } from '../core/engine-local.mjs';
-import { auditDuplicates, findDuplicates, formatDuplicate } from '../core/dups.mjs';
+import { auditDuplicates, findDuplicates, formatDuplicate, jaccard as duplicateJaccard } from '../core/dups.mjs';
 import { runPlugins, compareFlowPlan, rangesTouch } from '../core/plugins.mjs';
 import { renderSummary } from '../core/report.mjs';
 import { copyFunction, insertInFunction } from '../core/probe-kit.mjs';
@@ -585,6 +585,18 @@ test('dups: a shape-only match prints "same shape ... names differ"', () => {
     }),
   ], { dup: { minLines: 4 } });
   assert.equal(formatDuplicate(result[0]), 'dup newThing.ts#newThing ~ oldThing.ts#oldThing (same shape 1.00, names differ.)');
+});
+
+test('dups: a shape-only pair below shapeThreshold is not flagged', () => {
+  const left = dupSymbol('leftThing', ['return', 'left', 'map', 'value'], {
+    bodyShapeTokens: ['return', '$1', '.', 'map', '(', ')', ';', 'left'],
+  });
+  const right = dupSymbol('rightThing', ['return', 'right', 'filter', 'item'], {
+    bodyShapeTokens: ['return', '$1', '.', 'map', '(', ')', ';', 'right'],
+  });
+  const shape = duplicateJaccard(left.bodyShapeTokens, right.bodyShapeTokens);
+  assert.ok(shape > 0.75 && shape < 0.9);
+  assert.equal(findDuplicates([{ ...left, change: 'added' }], [right], { dup: { minLines: 4 } }).length, 0);
 });
 
 test('dups: same name after prefix strip with body 0.5 is a candidate; different name with body 0.5 is not', () => {

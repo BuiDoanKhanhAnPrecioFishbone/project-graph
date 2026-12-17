@@ -8,7 +8,7 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'ts';
-export const version = '10';
+export const version = '11';
 export const extensions = ['.ts', '.tsx', '.js', '.mjs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
@@ -55,7 +55,7 @@ function parameterNames(text) {
 function declaredNames(raw, safe, start, end) {
   const names = new Set();
   const prefix = safe.slice(0, start);
-  const signatures = [...prefix.matchAll(/\(([^()]*)\)\s*(?:=>|\{)/g)];
+  const signatures = [...prefix.matchAll(/\(([^()]*)\)\s*(?:=>|\{|$)/g)];
   const signature = signatures.at(-1);
   if (signature) for (const name of parameterNames(signature[1])) names.add(name);
   const region = safe.slice(start, end);

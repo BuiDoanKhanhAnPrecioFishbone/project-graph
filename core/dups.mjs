@@ -1,7 +1,7 @@
 import { symbolAnchor } from './delta.mjs';
 import { matchesGlob } from './config.mjs';
 
-const DEFAULTS = { minLines: 4, bodyThreshold: 0.75, nameBodyThreshold: 0.45 };
+const DEFAULTS = { minLines: 4, bodyThreshold: 0.75, shapeThreshold: 0.9, nameBodyThreshold: 0.45 };
 const PREFIX = /^(get|fetch|load|read|use|compute|count|build|to|is|has)/i;
 
 function anchor(symbol) {
@@ -62,7 +62,7 @@ function candidate(symbol, other, dup) {
   const shape = jaccard(shapeOf(symbol), shapeOf(other));
   const sameName = normalizedName(symbol.name) === normalizedName(other.name);
   const rawPass = body >= dup.bodyThreshold || (sameName && body >= dup.nameBodyThreshold);
-  const shapePass = shape >= dup.bodyThreshold;
+  const shapePass = shape >= dup.shapeThreshold;
   if (!rawPass && !shapePass) return null;
   return { body, shape, name: sameName, shapeOnly: !rawPass && shapePass };
 }
@@ -92,7 +92,7 @@ export function findDuplicates(changed, all, config = {}, twins = { groups: [], 
       const shape = jaccard(currentTokens.shape, otherTokens.shape);
       const sameName = normalizedName(current.name) === normalizedName(other.name);
       const rawPass = body >= dup.bodyThreshold || (sameName && body >= dup.nameBodyThreshold);
-      const shapePass = shape >= dup.bodyThreshold;
+      const shapePass = shape >= dup.shapeThreshold;
       const match = !rawPass && !shapePass ? null : {
         body, shape, name: sameName, shapeOnly: !rawPass && shapePass,
       };

@@ -11,7 +11,7 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'csharp';
-export const version = '15';
+export const version = '16';
 export const extensions = ['.cs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
@@ -26,7 +26,7 @@ function parameterNames(text) {
 function declaredNames(safe, start, end) {
   const names = new Set();
   const prefix = safe.slice(0, start);
-  const signatures = [...prefix.matchAll(/\(([^()]*)\)\s*(?:where\b[^{}]*?)?(?:\{|=>)/g)];
+  const signatures = [...prefix.matchAll(/\(([^()]*)\)\s*(?:where\b[^{}]*?)?(?:\{|=>|$)/g)];
   const signature = signatures.at(-1);
   if (signature) for (const name of parameterNames(signature[1])) names.add(name);
   const region = safe.slice(start, end);
