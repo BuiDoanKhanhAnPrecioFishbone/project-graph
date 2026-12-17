@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { runCheck } from './check.mjs';
 import { createLocalEngine } from './engine-local.mjs';
 import { readGraphConfig } from './config.mjs';
@@ -98,9 +98,17 @@ export async function captureStep(root, id, stepNumber, base, forceReason, solut
 async function captureSolution(root, id, args) {
   const titleIndex = args.indexOf('--title');
   const problemIndex = args.indexOf('--problem');
+  const approachIndex = args.indexOf('--approach');
+  const keywordsIndex = args.indexOf('--keywords');
+  const stacksIndex = args.indexOf('--stacks');
   const anchorsIndex = args.indexOf('--anchors');
   const title = titleIndex >= 0 ? args[titleIndex + 1] : '';
   const problem = problemIndex >= 0 ? args[problemIndex + 1] : '';
+  const approach = approachIndex >= 0 ? args[approachIndex + 1] : '';
+  const keywords = keywordsIndex >= 0
+    ? args[keywordsIndex + 1].split(',').map((item) => item.trim()).filter(Boolean) : [];
+  const stacks = stacksIndex >= 0
+    ? args[stacksIndex + 1].split(',').map((item) => item.trim()).filter(Boolean) : [];
   const anchors = anchorsIndex >= 0 ? args[anchorsIndex + 1].split(',').map((item) => item.trim()).filter(Boolean) : [];
   const config = readGraphConfig(root);
   const engine = createLocalEngine({ root, config });
@@ -109,7 +117,10 @@ async function captureSolution(root, id, args) {
   }
   const path = join(root, '.graph', 'solutions', `${id}.json`);
   if (existsSync(path)) throw new Error(`Solution already exists: ${id}`);
-  writeJson(path, { id, title, problem, status: 'candidate', anchors, evidence: [] });
+  writeJson(path, {
+    id, title, problem, approach, keywords, stacks, anchors, evidence: [],
+    status: 'candidate', source: config.repo ?? basename(root),
+  });
   process.stdout.write(`solution ${id} created\n`);
   return 0;
 }

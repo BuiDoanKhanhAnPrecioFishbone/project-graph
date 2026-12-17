@@ -25,7 +25,7 @@ import { facts as csharpFacts } from '../plugins/lang-csharp/index.mjs';
 import { jaccard, nameTokens, planAnchors, planHash, planStep, selectedPlanSteps } from '../core/plan.mjs';
 import { probeArgv } from '../core/probe.mjs';
 import { actualAnchorList, prediction, syntheticDiff } from '../core/plan-cli.mjs';
-import { captureStep } from '../core/capture.mjs';
+import { captureMain, captureStep } from '../core/capture.mjs';
 import { planMain } from '../core/plan-cli.mjs';
 import { baseFor } from '../core/base.mjs';
 import { buildBlocks, buildReviewItems, parseArgs as parseViewArgs, parseViewPatch, placedLineCount, renderViewHtml, renderViewMarkdown } from '../core/view.mjs';
@@ -2050,6 +2050,7 @@ async function graphFixture({
   extraFiles = {},
   twins = null,
   plugins = null,
+  graphConfig = {},
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'graph-full-loop-'));
   await mkdir(join(root, '.graph', 'plans'), { recursive: true });
@@ -2057,6 +2058,7 @@ async function graphFixture({
     engine: 'local', codeExtensions: ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.cs'], exclude: ['.graph/**'],
     testGlobs: ['**/tests/**', '**/*.test.*', '**/test/**'], pageGlobs: [],
     ...(plugins ? { plugins } : {}),
+    ...graphConfig,
   }));
   await writeFile(join(root, fileName), source);
   if (testSource) {
@@ -2457,6 +2459,131 @@ test('capture solution: writes a candidate with resolving anchors', async () => 
   const f = await graphFixture();
   try { const { captureMain } = await import('../core/capture.mjs'); assert.equal(await captureMain(['solution', 's', '--title', 'reuse', '--problem', 'dup', '--anchors', 'src.ts#target', '--root', f.root]), 0); const value = JSON.parse(await readFile(join(f.root, '.graph', 'solutions', 's.json'), 'utf8')); assert.equal(value.status, 'candidate'); }
   finally { await closeFixture(f); }
+});
+
+test('capture solution: records approach, keywords, stacks and source', async () => {
+  const f = await graphFixture();
+  try {
+    assert.equal(await captureMain([
+      'solution', 's', '--title', 'reuse', '--problem', 'dup', '--approach', 'Keep the boundary explicit.',
+      '--keywords', 'download,header', '--stacks', 'react,@azure/functions', '--anchors', 'src.ts#target',
+      '--root', f.root,
+    ]), 0);
+    const value = JSON.parse(await readFile(join(f.root, '.graph', 'solutions', 's.json'), 'utf8'));
+    assert.deepEqual(value, {
+      id: 's',
+      title: 'reuse',
+      problem: 'dup',
+      approach: 'Keep the boundary explicit.',
+      keywords: ['download', 'header'],
+      stacks: ['react', '@azure/functions'],
+      anchors: ['src.ts#target'],
+      evidence: [],
+      status: 'candidate',
+      source: basename(f.root),
+    });
+  } finally { await closeFixture(f); }
+});
+
+test('plan impact: recalls a source solution by keyword and records its evidence', async () => {
+  const sourceDir = await mkdtemp(join(tmpdir(), 'graph-solution-source-'));
+  const f = await graphFixture({ graphConfig: { solutionSources: [sourceDir], stacks: ['react'] } });
+  try {
+    await writeFile(join(sourceDir, 'download.json'), JSON.stringify({
+      id: 'download', title: 'Expose download headers', problem: 'Browsers cannot read download names.',
+      approach: 'Expose the response header in the cross-origin policy.', keywords: ['download', 'header'],
+      stacks: ['react'], anchors: [], evidence: ['docs/runbook.md'], status: 'proven', source: 'source-project',
+    }));
+    await planFixture(f, { delta: { add: [], modify: [], remove: [] } });
+    await writeFile(join(f.root, '.graph', 'plans', 'p', 'plan.json'), JSON.stringify({
+      id: 'p', goal: 'Download the report', steps: [{ n: 1, delta: { add: [], modify: [], remove: [] } }],
+    }));
+    const result = await planMain(['impact', 'p', '--root', f.root]);
+    assert.equal(result, 0);
+    const impact = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    assert.equal(impact.solutions[0].id, 'download');
+    assert.deepEqual(impact.solutions[0].matched, ['download', 'stack:react']);
+    assert.deepEqual(impact.solutions[0].evidence, ['docs/runbook.md']);
+  } finally {
+    await closeFixture(f);
+    await rm(sourceDir, { recursive: true, force: true });
+  }
+});
+
+test('plan impact: unrelated steps do not recall a source solution', async () => {
+  const sourceDir = await mkdtemp(join(tmpdir(), 'graph-solution-source-'));
+  const f = await graphFixture({ graphConfig: { solutionSources: [sourceDir], stacks: ['react'] } });
+  try {
+    await writeFile(join(sourceDir, 'download.json'), JSON.stringify({
+      id: 'download', title: 'Expose download headers', problem: 'download', keywords: ['download'],
+      stacks: ['react'], anchors: [], evidence: [], status: 'candidate', source: 'source-project',
+    }));
+    await planFixture(f, { delta: { add: [], modify: [], remove: [] } });
+    await writeFile(join(f.root, '.graph', 'plans', 'p', 'plan.json'), JSON.stringify({
+      id: 'p', goal: 'Improve billing retention', steps: [{ n: 1, delta: { add: [], modify: [], remove: [] } }],
+    }));
+    await planMain(['impact', 'p', '--root', f.root]);
+    const impact = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    assert.deepEqual(impact.solutions, []);
+  } finally {
+    await closeFixture(f);
+    await rm(sourceDir, { recursive: true, force: true });
+  }
+});
+
+test('plan impact: matching stack ranks a source solution first', async () => {
+  const sourceDir = await mkdtemp(join(tmpdir(), 'graph-solution-source-'));
+  const f = await graphFixture({ graphConfig: { solutionSources: [sourceDir], stacks: ['react'] } });
+  try {
+    await writeFile(join(sourceDir, 'a-net.json'), JSON.stringify({
+      id: 'a-net', title: 'Generic routing', problem: 'routing', keywords: ['routing'],
+      stacks: ['.NET'], anchors: [], evidence: [], status: 'candidate', source: 'net',
+    }));
+    await writeFile(join(sourceDir, 'b-react.json'), JSON.stringify({
+      id: 'b-react', title: 'React routing', problem: 'routing', keywords: ['routing'],
+      stacks: ['react'], anchors: [], evidence: [], status: 'proven', source: 'react',
+    }));
+    await planFixture(f, { delta: { add: [], modify: [], remove: [] } });
+    await writeFile(join(f.root, '.graph', 'plans', 'p', 'plan.json'), JSON.stringify({
+      id: 'p', goal: 'Improve routing', steps: [{ n: 1, delta: { add: [], modify: [], remove: [] } }],
+    }));
+    await planMain(['impact', 'p', '--root', f.root]);
+    const impact = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    assert.equal(impact.solutions[0].id, 'b-react');
+    assert.ok(impact.solutions[0].score > impact.solutions[1].score);
+  } finally {
+    await closeFixture(f);
+    await rm(sourceDir, { recursive: true, force: true });
+  }
+});
+
+test('plan impact: missing solution source warns once', async () => {
+  const missing = join(tmpdir(), 'graph-solution-source-does-not-exist');
+  const f = await graphFixture({ graphConfig: { solutionSources: [missing, missing] } });
+  try {
+    await planFixture(f, { delta: { add: [], modify: [], remove: [] } });
+    const result = await planMain(['impact', 'p', '--root', f.root]);
+    assert.equal(result, 1);
+    const impact = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    assert.deepEqual(impact.warnings, [`solution source missing: ${missing}`]);
+  } finally { await closeFixture(f); }
+});
+
+test('plan impact: own-repository anchor recall still works', async () => {
+  const f = await graphFixture();
+  try {
+    await mkdir(join(f.root, '.graph', 'solutions'), { recursive: true });
+    await writeFile(join(f.root, '.graph', 'solutions', 'own.json'), JSON.stringify({
+      id: 'own', title: 'Reuse target', problem: 'target', keywords: [], stacks: [],
+      anchors: ['src.ts#target'], evidence: ['.graph/plans/previous/steps/1.json'],
+      status: 'proven', source: 'own',
+    }));
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    await planMain(['impact', 'p', '--root', f.root]);
+    const impact = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8'));
+    assert.equal(impact.solutions[0].id, 'own');
+    assert.deepEqual(impact.solutions[0].matched, ['anchor:src.ts#target']);
+  } finally { await closeFixture(f); }
 });
 
 test('capture solution: an unresolved anchor is refused', async () => {

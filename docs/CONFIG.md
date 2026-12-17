@@ -64,8 +64,18 @@ records the check and prediction result in `steps/<N>.json` and `log.jsonl`. Sim
 PascalCase, snake_case and kebab-case names are tokenized and compared by Jaccard similarity (at least 0.5). Test files
 are excluded. This can miss identical bodies with different names and can suggest unrelated symbols with similar names.
 
-Solutions live in `.graph/solutions/<id>.json` with `{ "id", "title", "problem", "status": "candidate", "anchors", "evidence" }`.
-`pg capture solution` creates one; `pg capture --solution` attaches a step record as evidence.
+Solutions live in `.graph/solutions/<id>.json` with `{ "id", "title", "problem", "approach", "keywords", "stacks", "anchors", "evidence", "status", "source" }`.
+`approach` explains the reusable implementation in 1 to 5 sentences. `keywords` are terms used to recall the
+solution from a plan, and `stacks` are stack ids reported by `pg init`. `status` is `candidate` or `proven`, while
+`source` identifies the project that captured the record. `pg capture solution` accepts `--approach`, `--keywords a,b`
+and `--stacks x,y`; `pg capture --solution` attaches a step record as evidence.
+
+Add `solutionSources` to `graph.json` to recall records from other projects. Each entry is a folder containing solution
+JSON files and may start with `~` for the user's home directory. Missing folders warn once and do not fail the impact
+run. `pg plan impact` matches solution keywords against the plan goal, step text, planned symbols and file paths, then
+adds a stack-overlap bonus for the project's detected stacks. Own-repository anchor matches continue to work even
+without keyword matches. The full ranked records appear in `impact.json` under `solutions`; the text output prints the
+top three as `solution <id> (<source>): <title> · matched: <terms> · <status>`.
 
 ## `probes.mjs`
 

@@ -1,0 +1,21 @@
+{
+  "id": "t0204-solution-recall",
+  "goal": "Recall reusable solutions from the project and configured source folders during plan impact",
+  "steps": [
+    {
+      "n": 1,
+      "delta": {
+        "add": [],
+        "modify": [
+          "core/plan-cli.mjs#impact",
+          "core/capture.mjs#captureSolution"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "core/config.mjs#readGraphConfig",
+        "core/init.mjs#detectStacks"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,75 @@
+{
+  "id": "t0204-solution-recall",
+  "step": 1,
+  "goal": "Recall reusable solutions from the project and configured source folders during plan impact",
+  "base": "18ecaccef482c4979f7b475f7e789656b16741bf",
+  "head": "18ecaccef482c4979f7b475f7e789656b16741bf",
+  "planHash": "b381a0bb91fd54909e117bc4a3649a871abd0d89",
+  "anchors": {
+    "add": [],
+    "modify": [
+      "core/plan-cli.mjs#impact",
+      "core/capture.mjs#captureSolution"
+    ],
+    "remove": [],
+    "reuse": [
+      "core/config.mjs#readGraphConfig",
+      "core/init.mjs#detectStacks"
+    ]
+  },
+  "callers": {
+    "core/plan-cli.mjs#impact": {
+      "count": 2,
+      "prodCount": 2,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "core/plan-cli.mjs#planMain",
+          "status": "exact",
+          "line": 323,
+          "depth": 1
+        },
+        {
+          "anchor": "bin/pg.mjs#main",
+          "status": "exact",
+          "line": 42,
+          "depth": 2
+        }
+      ]
+    },
+    "core/capture.mjs#captureSolution": {
+      "count": 2,
+      "prodCount": 2,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "core/capture.mjs#captureMain",
+          "status": "exact",
+          "line": 132,
+          "depth": 1
+        },
+        {
+          "anchor": "bin/pg.mjs#main",
+          "status": "exact",
+          "line": 43,
+          "depth": 2
+        }
+      ]
+    }
+  },
+  "twins": [],
+  "flows": [],
+  "flowLines": [],
+  "similar": [],
+  "solutions": [],
+  "warnings": [],
+  "violations": [],
+  "lines": [
+    "plan t0204-solution-recall step 1: Recall reusable solutions from the project and configured source folders during plan impact",
+    "base kept 18ecacc (use --rebase to move it)",
+    "modify/remove core/plan-cli.mjs#impact (callers 2: 2 prod, 0 test: core/plan-cli.mjs#planMain, bin/pg.mjs#main)",
+    "modify/remove core/capture.mjs#captureSolution (callers 2: 2 prod, 0 test: core/capture.mjs#captureMain, bin/pg.mjs#main)"
+  ],
+  "exitCode": 0,
+  "time": "2026-12-17T18:33:23.587Z"
+}

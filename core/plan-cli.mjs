@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { homedir } from 'node:os';
 import { createLocalEngine } from './engine-local.mjs';
 import { matchesGlob, readGraphConfig } from './config.mjs';
+import { detectStacks } from './init.mjs';
 import { buildProjectGraph } from './graph.mjs';
 import { callersTree } from './callers.mjs';
 import { runPlugins } from './plugins.mjs';
@@ -41,6 +43,100 @@ function stepFiles(step) {
     ...(step.delta?.remove ?? []),
     ...(step.reuse ?? []),
   ].map((anchor) => anchor.split('#', 1)[0].replace(/^[A-Z]+\\s+/, '')))];
+}
+
+function solutionSourcePath(root, configuredPath) {
+  const expanded = String(configuredPath).startsWith('~')
+    ? join(homedir(), String(configuredPath).slice(1))
+    : configuredPath;
+  return resolve(root, expanded);
+}
+
+function solutionSourceLabel(solution, sourceDir, ownDir, config) {
+  return solution.source ?? (sourceDir === ownDir
+    ? config.repo ?? basename(resolve(ownDir, '..', '..'))
+    : basename(resolve(sourceDir, '..', '..')));
+}
+
+function solutionSearchText(plan, step, anchors) {
+  const stepText = [step.goal, step.description, step.text].filter(Boolean);
+  return [plan.goal, ...stepText, ...anchors].join(' ').toLowerCase();
+}
+
+function readSolutions(root, config) {
+  const ownDir = resolve(root, '.graph', 'solutions');
+  const sources = [{ dir: ownDir, own: true }];
+  const warnings = [];
+  const seen = new Set([ownDir]);
+  for (const configuredPath of config.solutionSources ?? []) {
+    const dir = solutionSourcePath(root, configuredPath);
+    if (seen.has(dir)) continue;
+    seen.add(dir);
+    if (!existsSync(dir)) {
+      warnings.push(`solution source missing: ${configuredPath}`);
+      continue;
+    }
+    sources.push({ dir, own: false });
+  }
+  const solutions = [];
+  for (const { dir, own } of sources) {
+    if (!existsSync(dir)) continue;
+    for (const file of readdirSync(dir).sort()) {
+      if (!file.endsWith('.json')) continue;
+      const solution = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+      solutions.push({
+        ...solution,
+        _own: own,
+        _sourceDir: dir,
+        _source: solutionSourceLabel(solution, dir, ownDir, config),
+      });
+    }
+  }
+  return { solutions, warnings };
+}
+
+function matchSolutions(root, config, plan, step, anchors, plannedSet, stepPathList) {
+  const { solutions: available, warnings } = readSolutions(root, config);
+  const projectStacks = new Set(
+    (config.stacks ?? detectStacks(root).stacks.map((stack) => stack.id)).map((stack) => String(stack).toLowerCase()),
+  );
+  const searchText = solutionSearchText(plan, step, anchors);
+  const matches = [];
+  for (const solution of available) {
+    const keywordMatches = [...new Set((solution.keywords ?? [])
+      .map((keyword) => String(keyword).trim())
+      .filter(Boolean)
+      .filter((keyword) => searchText.includes(keyword.toLowerCase())))];
+    const stackMatches = [...new Set((solution.stacks ?? [])
+      .map((stack) => String(stack).trim())
+      .filter((stack) => projectStacks.has(stack.toLowerCase())))];
+    const anchorMatches = solution._own
+      ? (solution.anchors ?? []).filter((anchor) =>
+        plannedSet.has(anchor) || stepPathList.includes(anchor.split('#', 1)[0]))
+      : [];
+    if (!keywordMatches.length && !anchorMatches.length) continue;
+    const matched = [
+      ...keywordMatches,
+      ...stackMatches.map((stack) => `stack:${stack}`),
+      ...anchorMatches.map((anchor) => `anchor:${anchor}`),
+    ];
+    const score = keywordMatches.length * 10 + stackMatches.length * 5 + anchorMatches.length * 20;
+    const { _own, _sourceDir, _source, ...record } = solution;
+    matches.push({
+      ...record,
+      approach: record.approach ?? '',
+      keywords: record.keywords ?? [],
+      stacks: record.stacks ?? [],
+      anchors: record.anchors ?? [],
+      evidence: record.evidence ?? [],
+      status: record.status ?? 'candidate',
+      source: _source,
+      matched,
+      score,
+    });
+  }
+  matches.sort((left, right) => right.score - left.score || left.id.localeCompare(right.id));
+  return { solutions: matches, warnings };
 }
 
 function syntheticDiff(symbols, step) {
@@ -165,17 +261,11 @@ export async function impact(root, id, stepNumber, json = false, base = 'HEAD', 
       anchor, similar: anchorFor(item.symbol), score: Number(item.score.toFixed(2)),
     })));
   }
-  const solutions = [];
-  const solutionsDir = join(root, '.graph', 'solutions');
-  if (existsSync(solutionsDir)) {
-    for (const file of (await import('node:fs')).readdirSync(solutionsDir)) {
-      if (!file.endsWith('.json')) continue;
-      const solution = JSON.parse(readFileSync(join(solutionsDir, file), 'utf8'));
-      const solutionAnchors = solution.anchors ?? [];
-      if (solutionAnchors.some((anchor) => plannedSet.has(anchor) ||
-        stepFiles(step).includes(anchor.split('#', 1)[0]))) solutions.push(solution);
-    }
-  }
+  const solutionResult = matchSolutions(root, config, plan, step, [
+    ...anchors.add, ...anchors.modify, ...anchors.remove, ...anchors.reuse,
+  ], plannedSet, stepFiles(step));
+  const solutions = solutionResult.solutions;
+  warnings.push(...solutionResult.warnings);
   const resolvedBase = git(root, ['rev-parse', base]) || base;
   const baseLine = baseKept
     ? `base kept ${resolvedBase.slice(0, 7)} (use --rebase to move it)`
@@ -198,7 +288,8 @@ export async function impact(root, id, stepNumber, json = false, base = 'HEAD', 
       ...twins.map((group) => `twin ${group.id}: ${group.policy}`),
       ...similar.map((item) => `similar: ${item.similar} (name ${item.score.toFixed(2)})`),
       ...flowLines,
-      ...solutions.map((solution) => `solution ${solution.id}: ${solution.title}`),
+      ...solutions.slice(0, 3).map((solution) =>
+        `solution ${solution.id} (${solution.source}): ${solution.title} · matched: ${solution.matched.join(', ')} · ${solution.status}`),
       ...warnings.map((warning) => `! ${warning}`),
       ...violations.map((violation) => `! ${violation}`),
     ],

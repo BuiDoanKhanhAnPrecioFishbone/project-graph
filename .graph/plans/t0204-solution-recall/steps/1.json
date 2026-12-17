@@ -1,0 +1,143 @@
+{
+  "id": "t0204-solution-recall",
+  "step": 1,
+  "time": "2026-12-17T18:33:24.631Z",
+  "base": "18ecaccef482c4979f7b475f7e789656b16741bf",
+  "head": "18ecaccef482c4979f7b475f7e789656b16741bf",
+  "baseSha": "18ecaccef482c4979f7b475f7e789656b16741bf",
+  "headSha": "18ecaccef482c4979f7b475f7e789656b16741bf",
+  "dirty": true,
+  "dirtyTree": true,
+  "checkExitCode": 1,
+  "checkExit": 1,
+  "checkSeconds": 0.3,
+  "planned": [
+    {
+      "anchor": "core/plan-cli.mjs#impact",
+      "kind": "Function",
+      "filePath": "core/plan-cli.mjs",
+      "startLine": 176,
+      "endLine": 302,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/plan-cli.mjs#impact"
+    },
+    {
+      "anchor": "core/capture.mjs#captureSolution",
+      "kind": "Function",
+      "filePath": "core/capture.mjs",
+      "startLine": 98,
+      "endLine": 126,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/capture.mjs#captureSolution"
+    }
+  ],
+  "actual": [
+    {
+      "anchor": "core/plan-cli.mjs#impact"
+    },
+    {
+      "anchor": "core/capture.mjs#captureSolution"
+    },
+    {
+      "anchor": "core/plan-cli.mjs#solutionSourcePath"
+    },
+    {
+      "anchor": "core/plan-cli.mjs#solutionSourceLabel"
+    },
+    {
+      "anchor": "core/plan-cli.mjs#solutionSearchText"
+    },
+    {
+      "anchor": "core/plan-cli.mjs#readSolutions"
+    },
+    {
+      "anchor": "core/plan-cli.mjs#matchSolutions"
+    },
+    {
+      "anchor": "test/pg.test.mjs#capture solution: records approach, keywords, stacks and source"
+    },
+    {
+      "anchor": "test/pg.test.mjs#plan impact: recalls a source solution by keyword and records its evidence"
+    },
+    {
+      "anchor": "test/pg.test.mjs#plan impact: unrelated steps do not recall a source solution"
+    },
+    {
+      "anchor": "test/pg.test.mjs#plan impact: matching stack ranks a source solution first"
+    },
+    {
+      "anchor": "test/pg.test.mjs#plan impact: missing solution source warns once"
+    },
+    {
+      "anchor": "test/pg.test.mjs#plan impact: own-repository anchor recall still works"
+    },
+    {
+      "anchor": "test/pg.test.mjs#graphFixture"
+    }
+  ],
+  "plannedAnchors": [
+    "core/plan-cli.mjs#impact",
+    "core/capture.mjs#captureSolution"
+  ],
+  "actualAnchors": [
+    "core/plan-cli.mjs#impact",
+    "core/capture.mjs#captureSolution",
+    "core/plan-cli.mjs#solutionSourcePath",
+    "core/plan-cli.mjs#solutionSourceLabel",
+    "core/plan-cli.mjs#solutionSearchText",
+    "core/plan-cli.mjs#readSolutions",
+    "core/plan-cli.mjs#matchSolutions",
+    "test/pg.test.mjs#capture solution: records approach, keywords, stacks and source",
+    "test/pg.test.mjs#plan impact: recalls a source solution by keyword and records its evidence",
+    "test/pg.test.mjs#plan impact: unrelated steps do not recall a source solution",
+    "test/pg.test.mjs#plan impact: matching stack ranks a source solution first",
+    "test/pg.test.mjs#plan impact: missing solution source warns once",
+    "test/pg.test.mjs#plan impact: own-repository anchor recall still works",
+    "test/pg.test.mjs#graphFixture"
+  ],
+  "plannedNotDone": [],
+  "warnings": [
+    "caller not reviewed: core/plan-cli.mjs#impact is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/capture.mjs#captureSolution is called by 1 unchanged surface nodes"
+  ],
+  "twinWarnings": [],
+  "duplicateWarnings": [],
+  "callerWarnings": [
+    "caller not reviewed: core/plan-cli.mjs#impact is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/capture.mjs#captureSolution is called by 1 unchanged surface nodes"
+  ],
+  "flowsTouched": [],
+  "prediction": {
+    "flows": {
+      "hit": [],
+      "missed": [],
+      "extra": []
+    },
+    "anchors": {
+      "hit": [
+        "core/plan-cli.mjs#impact",
+        "core/capture.mjs#captureSolution"
+      ],
+      "missed": [],
+      "extra": [
+        "core/plan-cli.mjs#solutionSourcePath",
+        "core/plan-cli.mjs#solutionSourceLabel",
+        "core/plan-cli.mjs#solutionSearchText",
+        "core/plan-cli.mjs#readSolutions",
+        "core/plan-cli.mjs#matchSolutions",
+        "test/pg.test.mjs#capture solution: records approach, keywords, stacks and source",
+        "test/pg.test.mjs#plan impact: recalls a source solution by keyword and records its evidence",
+        "test/pg.test.mjs#plan impact: unrelated steps do not recall a source solution",
+        "test/pg.test.mjs#plan impact: matching stack ranks a source solution first",
+        "test/pg.test.mjs#plan impact: missing solution source warns once",
+        "test/pg.test.mjs#plan impact: own-repository anchor recall still works",
+        "test/pg.test.mjs#graphFixture"
+      ]
+    }
+  },
+  "force": null,
+  "planChanged": false,
+  "anchorDifference": null
+}
