@@ -522,7 +522,7 @@ export function indexTs(rel, raw) {
     if (F.depth[nameOffset] !== 0) nestedNames.push(m[1]);
     const after = m.index + m[0].length;
     const binding = code.slice(after);
-    const functionExpression = /^(?:useCallback\s*\(\s*)?(?:async\s+)?function(?:\s+[A-Za-z_$][\w$]*)?\s*\(/.exec(binding);
+    const functionExpression = /^(?:use[A-Z][\w$]*\s*\(\s*)?(?:async\s+)?function(?:\s+[A-Za-z_$][\w$]*)?\s*\(/.exec(binding);
     if (functionExpression) {
       const open = after + functionExpression[0].lastIndexOf('(');
       const close = F.parenMatch[open];
@@ -542,7 +542,8 @@ export function indexTs(rel, raw) {
     if (between.includes(';') || /\n\s*(const|let|var|function|export|return)\b/.test(between)) continue;
     const trimmed = between.trim();
     const directArrow = /^(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::[\s\S]+)?$/.test(trimmed);
-    if (!directArrow && !/^useCallback\s*\(/.test(trimmed)) continue;
+    const hookArrow = /^use[A-Z][\w$]*\s*\(\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*$/.test(trimmed);
+    if (!directArrow && !hookArrow) continue;
     let b = arrow + 2;
     while (b < F.n && /\s/.test(code[b])) b++;
     let span;

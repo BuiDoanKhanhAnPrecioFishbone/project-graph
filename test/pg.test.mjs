@@ -2988,6 +2988,29 @@ test('phase 4 correction: nested arrows, function expressions and declarations a
   assert.equal(symbols.some((symbol) => symbol.name === 'selected'), false);
 });
 
+test('phase 4 correction: hook-wrapped arrows and functions are nested symbols', () => {
+  const source = `export function Component({ items }) {
+  const filtered = useMemo(() => items.filter((item) => item.active), [items]);
+  const watched = useEffect(() => {
+    return () => items.length;
+  }, [items]);
+  const mapped = useCustomHook(function mapItems() {
+    return items.map((item) => item.id);
+  }, []);
+  const selected = items.find((item) => item.active);
+  return <div><span>{filtered.length}</span></div>;
+}
+`;
+  const symbols = tsSymbols('hooks.tsx', source);
+  const names = symbols.filter((symbol) => symbol.kind === 'Function').map((symbol) => symbol.name);
+  assert.ok(names.includes('Component'));
+  assert.ok(names.includes('filtered'));
+  assert.ok(names.includes('watched'));
+  assert.ok(names.includes('mapped'));
+  assert.equal(symbols.some((symbol) => symbol.name === 'selected'), false);
+  assert.equal(symbols.find((symbol) => symbol.name === 'Component').endLine, 11);
+});
+
 test('skill: pg checks are scoped to this task and changed files', async () => {
   const skill = await readFile(join(PRODUCT_ROOT, 'skill', 'SKILL.md'), 'utf8');
   assert.match(skill, /resolve only findings on your own task's plan and on the\s+files your task changed/);

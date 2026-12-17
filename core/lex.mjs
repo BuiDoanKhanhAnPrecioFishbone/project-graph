@@ -17,6 +17,7 @@ function looksLikeRegexLiteral(raw, index) {
   let cursor = index - 1;
   while (cursor >= 0 && /\s/.test(raw[cursor])) cursor--;
   if (cursor < 0) return true;
+  if (raw[cursor] === '<') return false;
   if ('([{=,:;!&|?+\-*%^~<>'.includes(raw[cursor])) return true;
   const word = raw.slice(0, cursor + 1).match(/[A-Za-z_$][\w$]*$/)?.[0];
   return word ? REGEX_PREFIX_WORDS.has(word) : false;
