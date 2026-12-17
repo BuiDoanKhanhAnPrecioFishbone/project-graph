@@ -1,0 +1,30 @@
+{
+  "id": "t0202-pg-init-correction-2",
+  "goal": "Keep generated-file exclusions precise and summarize evidence compactly",
+  "steps": [
+    {
+      "n": 1,
+      "delta": {
+        "add": [
+          "test/fixtures/init-generated-file/src/lib/tokens.generated.ts",
+          "test/fixtures/init-generated-file/src/lib/util.ts",
+          "test/fixtures/init-migrations-many/src/Migrations/One.Designer.cs",
+          "test/fixtures/init-migrations-many/src/Migrations/Two.Designer.cs",
+          "test/fixtures/init-migrations-many/src/Migrations/Three.Designer.cs",
+          "test/fixtures/init-migrations-many/src/Migrations/Four.Designer.cs",
+          "test/fixtures/init-migrations-many/src/Migrations/Five.Designer.cs"
+        ],
+        "modify": [
+          "core/init.mjs#generatedDupExcludes",
+          "core/init.mjs#formatInitSummary",
+          "test/pg.test.mjs#init: summary lists generated duplicate exclusions with evidence"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "core/config.mjs#matchesGlob",
+        "test/pg.test.mjs#init: summary lists generated duplicate exclusions with evidence"
+      ]
+    }
+  ]
+}

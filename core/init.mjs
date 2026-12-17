@@ -76,20 +76,19 @@ function generatedDupExcludes(walked) {
   const generated = new Map();
   const add = (pattern, evidence) => {
     if (!generated.has(pattern)) generated.set(pattern, []);
-    generated.get(pattern).push(evidence);
+    if (!generated.get(pattern).includes(evidence)) generated.get(pattern).push(evidence);
   };
   const generatedFileGlobs = ['**/*.g.cs', '**/*.generated.*', '**/*.Designer.cs'];
   for (const file of walked.files) {
     const fileName = file.slice(file.lastIndexOf('/') + 1);
-    const directory = file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '';
-    if (generatedFileGlobs.some((glob) => matchesGlob(file, [glob]))) {
-      add(directory ? `${directory}/**` : file, file);
+    for (const glob of generatedFileGlobs) {
+      if (matchesGlob(file, [glob])) add(glob, file);
     }
     if (fileName.match(/(?:\.Designer\.cs|ModelSnapshot\.cs)$/i)) {
       const migrations = file.split('/').slice(0, -1).map((part, index, parts) =>
         ({ part, path: parts.slice(0, index + 1).join('/') }))
         .find(({ part }) => part.toLowerCase() === 'migrations');
-      if (migrations) add(`${migrations.path}/**`, `${migrations.path} contains ${file}`);
+      if (migrations) add(`${migrations.path}/**`, file);
     }
   }
   return [...generated].map(([pattern, evidence]) => ({ pattern, evidence }));
@@ -233,13 +232,20 @@ function formatDuplicateSummary(pair) {
   return `dup ${pair.left} ~ ${pair.right} (body ${pair.body.toFixed(2)}${marks.length ? `, ${marks.join(', ')}` : ''})`;
 }
 
+function formatExclusionEvidence(evidence) {
+  const unique = [...new Set(evidence)];
+  const examples = unique.slice(0, 2);
+  const remaining = unique.length - examples.length;
+  return `${examples.join('; ')}${remaining ? `; (+${remaining} more)` : ''}`;
+}
+
 export function formatInitSummary({ root, detection, indexStats, symbols, graph, duplicates, durationMs }) {
   const lines = [
     `pg init · ${root} · ${(durationMs / 1000).toFixed(1)} s`,
     `indexed: ${indexStats.files} files (${indexStats.parsed} parsed, ${indexStats.cached} cached) · ${symbols.length} symbols · ${symbols.filter((symbol) => symbol.kind === 'Route').length} routes · ${(graph.edges ?? []).filter((edge) => edge.kind === 'CALLS').length} call edges`,
     `stacks: ${detection.stacks.length ? detection.stacks.map((stack) => `${stack.id} [${stack.evidence.join('; ')}]`).join(', ') : 'none detected'}`,
     `generated dup excludes: ${detection.generatedExcludes.length
-      ? detection.generatedExcludes.map(({ pattern, evidence }) => `${pattern} [${evidence.join('; ')}]`).join(', ')
+      ? detection.generatedExcludes.map(({ pattern, evidence }) => `${pattern} [${formatExclusionEvidence(evidence)}]`).join(', ')
       : 'none'}`,
     'top duplicates:',
   ];

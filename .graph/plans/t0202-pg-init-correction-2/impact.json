@@ -1,0 +1,104 @@
+{
+  "id": "t0202-pg-init-correction-2",
+  "step": 1,
+  "goal": "Keep generated-file exclusions precise and summarize evidence compactly",
+  "base": "a099cd477674b59c455cb1a6a80f5c630115973e",
+  "head": "a099cd477674b59c455cb1a6a80f5c630115973e",
+  "planHash": "0ec3f5808e3763609bdf4eb8c4789e07efb9b46b",
+  "anchors": {
+    "add": [
+      "test/fixtures/init-generated-file/src/lib/tokens.generated.ts",
+      "test/fixtures/init-generated-file/src/lib/util.ts",
+      "test/fixtures/init-migrations-many/src/Migrations/One.Designer.cs",
+      "test/fixtures/init-migrations-many/src/Migrations/Two.Designer.cs",
+      "test/fixtures/init-migrations-many/src/Migrations/Three.Designer.cs",
+      "test/fixtures/init-migrations-many/src/Migrations/Four.Designer.cs",
+      "test/fixtures/init-migrations-many/src/Migrations/Five.Designer.cs"
+    ],
+    "modify": [
+      "core/init.mjs#generatedDupExcludes",
+      "core/init.mjs#formatInitSummary",
+      "test/pg.test.mjs#init: summary lists generated duplicate exclusions with evidence"
+    ],
+    "remove": [],
+    "reuse": [
+      "core/config.mjs#matchesGlob",
+      "test/pg.test.mjs#init: summary lists generated duplicate exclusions with evidence"
+    ]
+  },
+  "callers": {
+    "core/init.mjs#generatedDupExcludes": {
+      "count": 2,
+      "prodCount": 2,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "core/init.mjs#detectStacks",
+          "status": "exact",
+          "line": 154,
+          "depth": 1
+        },
+        {
+          "anchor": "core/init.mjs#initProject",
+          "status": "exact",
+          "line": 262,
+          "depth": 2
+        }
+      ]
+    },
+    "core/init.mjs#formatInitSummary": {
+      "count": 2,
+      "prodCount": 2,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "core/init.mjs#initProject",
+          "status": "exact",
+          "line": 286,
+          "depth": 1
+        },
+        {
+          "anchor": "core/init.mjs#initMain",
+          "status": "exact",
+          "line": 306,
+          "depth": 2
+        }
+      ]
+    },
+    "test/pg.test.mjs#init: summary lists generated duplicate exclusions with evidence": {
+      "count": 0,
+      "prodCount": 0,
+      "testCount": 0,
+      "anchors": []
+    }
+  },
+  "twins": [],
+  "flows": [],
+  "flowLines": [],
+  "similar": [
+    {
+      "anchor": "test/fixtures/init-generated-file/src/lib/tokens.generated.ts",
+      "similar": "plugins/lang-ts/index.mjs#indexTs",
+      "score": 0.5
+    },
+    {
+      "anchor": "test/fixtures/init-generated-file/src/lib/util.ts",
+      "similar": "plugins/lang-ts/index.mjs#indexTs",
+      "score": 0.5
+    }
+  ],
+  "solutions": [],
+  "warnings": [],
+  "violations": [],
+  "lines": [
+    "plan t0202-pg-init-correction-2 step 1: Keep generated-file exclusions precise and summarize evidence compactly",
+    "base kept a099cd4 (use --rebase to move it)",
+    "modify/remove core/init.mjs#generatedDupExcludes (callers 2: 2 prod, 0 test: core/init.mjs#detectStacks, core/init.mjs#initProject)",
+    "modify/remove core/init.mjs#formatInitSummary (callers 2: 2 prod, 0 test: core/init.mjs#initProject, core/init.mjs#initMain)",
+    "modify/remove test/pg.test.mjs#init: summary lists generated duplicate exclusions with evidence (callers 0: 0 prod, 0 test: none)",
+    "similar: plugins/lang-ts/index.mjs#indexTs (name 0.50)",
+    "similar: plugins/lang-ts/index.mjs#indexTs (name 0.50)"
+  ],
+  "exitCode": 0,
+  "time": "2026-12-17T17:13:33.674Z"
+}

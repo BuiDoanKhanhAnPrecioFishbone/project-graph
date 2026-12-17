@@ -1941,6 +1941,31 @@ test('init: summary lists generated duplicate exclusions with evidence', async (
   }
 });
 
+test('init: generated file exclusions do not hide a hand-written sibling folder', () => {
+  const result = detectStacks(join(PRODUCT_ROOT, 'test', 'fixtures', 'init-generated-file'));
+  assert.ok(result.config.dup.exclude.includes('**/*.generated.*'));
+  assert.equal(result.config.dup.exclude.includes('src/lib/**'), false);
+  assert.deepEqual(result.generatedExcludes, [{
+    pattern: '**/*.generated.*',
+    evidence: ['src/lib/tokens.generated.ts'],
+  }]);
+});
+
+test('init: generated exclusion evidence is capped and counts remaining files', async () => {
+  const root = await initFixture('init-migrations-many');
+  try {
+    const result = await initProject({ root });
+    const line = result.summary.split('\n').find((item) => item.startsWith('generated dup excludes:'));
+    assert.ok(line);
+    assert.ok(line.length < 260);
+    assert.match(line, /\*\*\/\*\.Designer\.cs \[[^\]]+; \(\+3 more\)\]/);
+    assert.match(line, /src\/Migrations\/\*\* \[[^\]]+; \(\+3 more\)\]/);
+    assert.equal((line.match(/Five\.Designer\.cs/g) ?? []).length, 2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 async function graphFixture({
   source = 'export function target() { return 1; }\n',
   fileName = 'src.ts',
