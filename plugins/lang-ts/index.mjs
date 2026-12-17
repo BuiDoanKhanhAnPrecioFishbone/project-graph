@@ -8,7 +8,7 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'ts';
-export const version = '12';
+export const version = '13';
 export const extensions = ['.ts', '.tsx', '.js', '.mjs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
@@ -44,6 +44,8 @@ function namesFromPattern(pattern) {
   if (value.startsWith('[') && value.endsWith(']')) {
     return splitParams(value.slice(1, -1)).flatMap(namesFromPattern);
   }
+  const typeColon = value.indexOf(':');
+  if (typeColon >= 0) return namesFromPattern(value.slice(0, typeColon));
   const identifiers = [...value.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
   return identifiers.length ? [identifiers.at(-1)] : [];
 }
@@ -52,13 +54,58 @@ function parameterNames(text) {
   return splitParams(text).flatMap(namesFromPattern);
 }
 
+function matchingOpenParen(safe, close) {
+  let depth = 0;
+  for (let index = close; index >= 0; index--) {
+    if (safe[index] === ')') depth++;
+    else if (safe[index] === '(') {
+      depth--;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+function matchingCloseParen(safe, open) {
+  let depth = 0;
+  for (let index = open; index < safe.length; index++) {
+    if (safe[index] === '(') depth++;
+    else if (safe[index] === ')') {
+      depth--;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+function ownParameterText(safe, start, symbolName) {
+  if (!symbolName) return null;
+  const escaped = symbolName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const declaration = new RegExp(`\\b${escaped}\\b\\s*(?:(?:=|:)\\s*(?:async\\s*)?)?(?:<[^>\\n]*>\\s*)?\\(`, 'g');
+  let candidate = null;
+  for (const match of safe.slice(0, start).matchAll(declaration)) {
+    const open = match.index + match[0].lastIndexOf('(');
+    const close = matchingCloseParen(safe, open);
+    if (close < 0 || close >= start) continue;
+    if (!/^\s*(?::[\s\S]*?)?(?:=>)?\s*$/.test(safe.slice(close + 1, start))) continue;
+    candidate = [open, close];
+  }
+  if (candidate) return safe.slice(candidate[0] + 1, candidate[1]);
+  const match = declaration.exec(safe.slice(start));
+  if (match) {
+    const open = start + match.index + match[0].lastIndexOf('(');
+    const close = matchingCloseParen(safe, open);
+    if (close >= 0) return safe.slice(open + 1, close);
+  }
+  const singleArrow = new RegExp(`\\b${escaped}\\b\\s*=\\s*(?:async\\s+)?([A-Za-z_$][\\w$]*)\\s*=>`).exec(safe.slice(0, start));
+  return singleArrow?.[1] ?? null;
+}
+
 function declaredNames(raw, safe, start, end, symbolName = null) {
   const names = new Set();
   if (symbolName) names.add(symbolName);
-  const prefix = safe.slice(0, start);
-  const signatures = [...prefix.matchAll(/\(([^()]*)\)\s*(?:(?::\s*[^{}]*?)?\s*(?:=>|\{)|(?::\s*[^{}]*)?$)/g)];
-  const signature = signatures.at(-1);
-  if (signature) for (const name of parameterNames(signature[1])) names.add(name);
+  const parameters = ownParameterText(safe, start, symbolName);
+  if (parameters !== null) for (const name of parameterNames(parameters)) names.add(name);
   const region = safe.slice(start, end);
   for (const match of region.matchAll(/\bfor\s*\(\s*(?:const|let|var)\s+(.+?)\s+(?:of|in)\b/g)) {
     for (const name of namesFromPattern(match[1])) names.add(name);
@@ -176,14 +223,15 @@ function lineAt(raw, offset) {
   return line;
 }
 
-function typeSymbols(rel, raw, safe) {
+function typeSymbols(rel, raw, safe, F) {
   const symbols = [];
   const typeRe = /(?:^|\n)\s*export\s+(?:(abstract)\s+)?(class|interface|type|enum)\s+([A-Za-z_$][\w$]*)/g;
   for (const match of safe.matchAll(typeRe)) {
     const name = match[3];
     const start = match.index + match[0].lastIndexOf(match[2] ?? match[3]);
     const open = safe.indexOf('{', start);
-    const end = open >= 0 ? safe.indexOf('}', open) + 1 : raw.length;
+    const close = open >= 0 ? F.braceMatch[open] : -1;
+    const end = close >= 0 ? close + 1 : raw.length;
     const kind = match[2] === 'class' ? 'Class' : 'Interface';
     const startLine = lineAt(raw, start);
     const endLine = lineAt(raw, end);
@@ -191,6 +239,28 @@ function typeSymbols(rel, raw, safe) {
       name, kind, filePath: rel, startLine, endLine, lines: endLine - startLine + 1,
       bodyTokens: bodyTokens(safe, start, end), bodyShapeTokens: bodyShapeTokens(raw, safe, start, end, name),
     });
+    if (kind !== 'Class' || open < 0 || close < 0) continue;
+    const body = safe.slice(open + 1, close);
+    for (const method of body.matchAll(/(?:^|[}\n;])\s*(?:(?:public|private|protected|static|abstract|async|readonly|get|set|override|declare)\s+)*([A-Za-z_$][\w$]*)\s*(?:<[^>\n]*>)?\s*\(/g)) {
+      const methodName = method[1];
+      const namePos = open + 1 + method.index + method[0].lastIndexOf(methodName);
+      if (F.depth[namePos] !== F.depth[open] + 1) continue;
+      const parameterOpen = safe.indexOf('(', namePos + methodName.length);
+      const parameterClose = parameterOpen >= 0 ? F.parenMatch[parameterOpen] : -1;
+      if (parameterClose < 0) continue;
+      let bodyOpen = parameterClose + 1;
+      while (bodyOpen < close && safe[bodyOpen] !== '{' && safe[bodyOpen] !== ';') bodyOpen++;
+      if (safe[bodyOpen] !== '{') continue;
+      const bodyClose = F.braceMatch[bodyOpen];
+      if (bodyClose < 0) continue;
+      symbols.push({
+        name: methodName, kind: 'Method', className: name, filePath: rel,
+        startLine: lineAt(raw, namePos), endLine: lineAt(raw, bodyClose),
+        lines: lineAt(raw, bodyClose) - lineAt(raw, namePos) + 1,
+        bodyTokens: bodyTokens(safe, bodyOpen, bodyClose),
+        bodyShapeTokens: bodyShapeTokens(raw, safe, bodyOpen, bodyClose, methodName),
+      });
+    }
   }
   return symbols;
 }
@@ -199,7 +269,7 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
   const safe = sanitizeFn(raw, 'ts');
   const idx = indexTs(rel, raw);
   const lines = raw.split('\n');
-  const result = [...typeSymbols(rel, raw, safe), ...testCaseSymbols(rel, raw, idx.F)];
+  const result = [...typeSymbols(rel, raw, safe, idx.F), ...testCaseSymbols(rel, raw, idx.F)];
   for (const fn of idx.functions) {
     const escapedName = fn.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const declaration = new RegExp(`(?:^|\\n)\\s*(?:export\\s+(?:default\\s+)?)?(?:async\\s+)?(?:function\\s+${escapedName}\\b|const\\s+${escapedName}\\s*=)`).exec(raw);

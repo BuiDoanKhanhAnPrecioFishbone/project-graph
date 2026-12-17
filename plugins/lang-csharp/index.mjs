@@ -11,7 +11,7 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'csharp';
-export const version = '17';
+export const version = '18';
 export const extensions = ['.cs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
@@ -23,13 +23,55 @@ function parameterNames(text) {
   return parseParamList(text).map((param) => param.name);
 }
 
+function matchingOpenParen(safe, close) {
+  let depth = 0;
+  for (let index = close; index >= 0; index--) {
+    if (safe[index] === ')') depth++;
+    else if (safe[index] === '(') {
+      depth--;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+function matchingCloseParen(safe, open) {
+  let depth = 0;
+  for (let index = open; index < safe.length; index++) {
+    if (safe[index] === '(') depth++;
+    else if (safe[index] === ')') {
+      depth--;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+function ownParameterText(safe, start, symbolName) {
+  if (!symbolName) return null;
+  const escaped = symbolName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const declaration = new RegExp(`\\b${escaped}\\b\\s*\\(`, 'g');
+  let candidate = null;
+  for (const match of safe.slice(0, start).matchAll(declaration)) {
+    const open = match.index + match[0].lastIndexOf('(');
+    const close = matchingCloseParen(safe, open);
+    if (close < 0 || close >= start) continue;
+    if (!/^\s*(?:where\b[\s\S]*?)?\s*$/.test(safe.slice(close + 1, start))) continue;
+    candidate = [open, close];
+  }
+  if (candidate) return safe.slice(candidate[0] + 1, candidate[1]);
+  const match = declaration.exec(safe.slice(start));
+  if (!match) return null;
+  const open = start + match.index + match[0].lastIndexOf('(');
+  const close = matchingCloseParen(safe, open);
+  return close >= 0 ? safe.slice(open + 1, close) : null;
+}
+
 function declaredNames(safe, start, end, symbolName = null) {
   const names = new Set();
   if (symbolName) names.add(symbolName);
-  const prefix = safe.slice(0, start);
-  const signatures = [...prefix.matchAll(/\(([^()]*)\)\s*(?:where\b[^{}]*?)?(?:\{|=>|$)/g)];
-  const signature = signatures.at(-1);
-  if (signature) for (const name of parameterNames(signature[1])) names.add(name);
+  const parameters = ownParameterText(safe, start, symbolName);
+  if (parameters !== null) for (const name of parameterNames(parameters)) names.add(name);
   const region = safe.slice(start, end);
   const localPattern = /\b(?:var|[A-Z][\w.]*(?:<[^;=(){}]*?>)?(?:\?|\[\])?|string|int|bool|long|double|object|Guid|DateTime|CancellationToken)\s+([A-Za-z_]\w*)\s*(?==|;|\bin\b|\))/g;
   for (const match of region.matchAll(localPattern)) names.add(match[1]);

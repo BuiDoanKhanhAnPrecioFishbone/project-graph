@@ -625,6 +625,56 @@ test('shape: a recursive call to the symbol own name is a placeholder', () => {
   assert.deepEqual(newSymbol.bodyShapeTokens, oldSymbol.bodyShapeTokens);
 });
 
+test('shape: a function after another function gets its own parameters as placeholders', () => {
+  const symbol = tsSymbols('target.ts', `function helper(value: unknown): boolean {
+  return value === null;
+}
+
+export function target(alpha: unknown, beta: unknown): number {
+  const gamma = helper(alpha);
+  return gamma ? 1 : beta === 2 ? 0 : 3;
+}`).find((item) => item.name === 'target');
+  assert.ok(symbol);
+  assert.deepEqual(symbol.bodyShapeTokens, [
+    '{', 'const', '$1', '=', 'helper', '(', '$2', ')', ';',
+    'return', '$1', '?', '1', ':', '$3', '===', '2', '?', '0', ':', '3', ';',
+  ]);
+  assert.equal(symbol.bodyShapeTokens.includes('value'), false);
+  assert.equal(symbol.bodyShapeTokens.includes('alpha'), false);
+  assert.equal(symbol.bodyShapeTokens.includes('beta'), false);
+});
+
+test('shape: a class method after another method gets its own parameters', () => {
+  const symbols = tsSymbols('class.ts', `export class Box {
+  first(value: number) {
+    const result = value + 1;
+    return result;
+  }
+  second(input: number) {
+    const output = input + 1;
+    return output;
+  }
+}`).filter((symbol) => symbol.kind === 'Method');
+  const first = symbols.find((symbol) => symbol.name === 'first');
+  const second = symbols.find((symbol) => symbol.name === 'second');
+  assert.ok(first);
+  assert.ok(second);
+  assert.deepEqual(second.bodyShapeTokens, first.bodyShapeTokens);
+});
+
+test('shape: a C# method after another method gets its own parameters', () => {
+  const symbols = csharpFacts('class.cs', `public class Box {
+  public int First(int value) { return value + 1; }
+  public int Second((int left, int right) input) { return input.left + input.right; }
+}`).symbols.filter((symbol) => symbol.kind === 'Method');
+  const first = symbols.find((symbol) => symbol.name === 'First');
+  const second = symbols.find((symbol) => symbol.name === 'Second');
+  assert.ok(first);
+  assert.ok(second);
+  assert.equal(second.bodyShapeTokens.includes('input'), false);
+  assert.ok(second.bodyShapeTokens.includes('$1'));
+});
+
 test('dups: a renamed copy of a recursive counting function is flagged by shape', () => {
   const oldSymbol = tsSymbols('old.ts', `function countChanges(current, saved) {
   const fields = new Set([...current.keys(), ...saved.keys()]);
