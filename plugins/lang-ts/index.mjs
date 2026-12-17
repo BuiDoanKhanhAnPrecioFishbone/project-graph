@@ -307,14 +307,15 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
   const result = [...typeSymbols(rel, raw, safe, idx.F), ...testCaseSymbols(rel, raw, idx.F)];
   for (const fn of idx.functions) {
     const escapedName = fn.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const declaration = new RegExp(`(?:^|\\n)\\s*(?:export\\s+(?:default\\s+)?)?(?:async\\s+)?(?:function\\s+${escapedName}\\b|const\\s+${escapedName}\\s*=)`).exec(raw);
+    const declaration = new RegExp(`(?:^|\\n)\\s*(?:export\\s+(?:default\\s+)?)?(?:async\\s+)?(?:function\\s+${escapedName}\\b|(?:const|let|var)\\s+${escapedName}\\s*=)`).exec(raw);
     const declarationOffset = declaration ? declaration.index + declaration[0].lastIndexOf(fn.name) : fn.body?.[0] ?? 0;
     const startLine = lineAt(raw, declarationOffset);
     const definition = lines[startLine - 1] ?? '';
-    if (/^\s*(?:export\s+)?const\s+\w+\s*=/.test(definition) && !definition.includes('=>')) continue;
+    if (/^\s*(?:export\s+)?(?:const|let|var)\s+\w+\s*=/.test(definition) &&
+      !definition.includes('=>') && !fn.binding) continue;
     const start = fn.body?.[0] ?? 0;
     let end = fn.body?.[1] ?? raw.length;
-    if (/^\s*(?:export\s+)?const\s+\w+\s*=/.test(definition) && raw[end - 1] !== '}') {
+    if (/^\s*(?:export\s+)?(?:const|let|var)\s+\w+\s*=/.test(definition) && raw[end - 1] !== '}') {
       const semicolon = raw.indexOf(';', end);
       if (semicolon >= 0) end = semicolon + 1;
     }
@@ -508,10 +509,7 @@ export function indexTs(rel, raw) {
   const nestedNames = [];
   for (const m of code.matchAll(/(?:^|\n)\s*(?:(?:export\s+(?:default\s+)?)|(?:(?:module\.)?exports(?:\.[A-Za-z_$][\w$]*)?\s*=\s*))?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*(?:<[^>\n]*>)?\s*\(/g)) {
     const nameOffset = m.index + m[0].lastIndexOf(m[1]);
-    if (F.depth[nameOffset] !== 0) {
-      nestedNames.push(m[1]);
-      continue;
-    }
+    if (F.depth[nameOffset] !== 0) nestedNames.push(m[1]);
     const open = m.index + m[0].length - 1;
     const close = F.parenMatch[open];
     if (close < 0) continue;
@@ -519,17 +517,32 @@ export function indexTs(rel, raw) {
     if (code[b] !== '{') continue;
     functions.push({ name: m[1], file: rel, body: [b, F.braceMatch[b]], line: F.lineOf(m.index), endLine: F.lineOf(F.braceMatch[b]) });
   }
-  for (const m of code.matchAll(/(?:^|\n)\s*(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*/g)) {
+  for (const m of code.matchAll(/(?:^|\n)\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*/g)) {
     const nameOffset = m.index + m[0].lastIndexOf(m[1]);
-    if (F.depth[nameOffset] !== 0) {
-      nestedNames.push(m[1]);
+    if (F.depth[nameOffset] !== 0) nestedNames.push(m[1]);
+    const after = m.index + m[0].length;
+    const binding = code.slice(after);
+    const functionExpression = /^(?:useCallback\s*\(\s*)?(?:async\s+)?function(?:\s+[A-Za-z_$][\w$]*)?\s*\(/.exec(binding);
+    if (functionExpression) {
+      const open = after + functionExpression[0].lastIndexOf('(');
+      const close = F.parenMatch[open];
+      if (close < 0) continue;
+      const bodyOpen = functionBodyOpen(code, F, close);
+      if (bodyOpen < 0 || F.braceMatch[bodyOpen] < 0) continue;
+      functions.push({
+        name: m[1], file: rel, body: [bodyOpen, F.braceMatch[bodyOpen]],
+        line: F.lineOf(m.index), endLine: F.lineOf(F.braceMatch[bodyOpen]),
+        binding: 'function',
+      });
       continue;
     }
-    const after = m.index + m[0].length;
     const arrow = code.indexOf('=>', after);
     if (arrow < 0 || arrow - after > 400) continue;
     const between = code.slice(after, arrow);
     if (between.includes(';') || /\n\s*(const|let|var|function|export|return)\b/.test(between)) continue;
+    const trimmed = between.trim();
+    const directArrow = /^(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::[\s\S]+)?$/.test(trimmed);
+    if (!directArrow && !/^useCallback\s*\(/.test(trimmed)) continue;
     let b = arrow + 2;
     while (b < F.n && /\s/.test(code[b])) b++;
     let span;
@@ -548,7 +561,7 @@ export function indexTs(rel, raw) {
       }
       span = [b, k];
     }
-    functions.push({ name: m[1], file: rel, body: span, line: F.lineOf(m.index), endLine: F.lineOf(span[1]) });
+    functions.push({ name: m[1], file: rel, body: span, line: F.lineOf(m.index), endLine: F.lineOf(span[1]), binding: 'arrow' });
   }
   for (const m of code.matchAll(/(?:^|\n)\s*(?:module\.)?exports\.([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/g)) {
     const nameOffset = m.index + m[0].lastIndexOf(m[1]);

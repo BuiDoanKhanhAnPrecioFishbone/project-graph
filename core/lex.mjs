@@ -9,6 +9,39 @@ export function normalizeNewlines(text) {
   return text.replace(/\r\n?/g, '\n');
 }
 
+const REGEX_PREFIX_WORDS = new Set([
+  'case', 'delete', 'do', 'else', 'export', 'instanceof', 'in', 'of', 'return', 'throw', 'typeof', 'void', 'yield',
+]);
+
+function looksLikeRegexLiteral(raw, index) {
+  let cursor = index - 1;
+  while (cursor >= 0 && /\s/.test(raw[cursor])) cursor--;
+  if (cursor < 0) return true;
+  if ('([{=,:;!&|?+\-*%^~<>'.includes(raw[cursor])) return true;
+  const word = raw.slice(0, cursor + 1).match(/[A-Za-z_$][\w$]*$/)?.[0];
+  return word ? REGEX_PREFIX_WORDS.has(word) : false;
+}
+
+function regexLiteralEnd(raw, start) {
+  let inClass = false;
+  for (let cursor = start + 1; cursor < raw.length; cursor++) {
+    const character = raw[cursor];
+    if (character === '\\') {
+      cursor++;
+      continue;
+    }
+    if (character === '\n') return -1;
+    if (character === '[') inClass = true;
+    else if (character === ']') inClass = false;
+    else if (character === '/' && !inClass) {
+      cursor++;
+      while (cursor < raw.length && /[A-Za-z]/.test(raw[cursor])) cursor++;
+      return cursor;
+    }
+  }
+  return -1;
+}
+
 export function sanitize(raw, lang) {
   const n = raw.length;
   const out = raw.split('');
@@ -32,6 +65,14 @@ export function sanitize(raw, lang) {
       blank(i, j);
       i = j;
       continue;
+    }
+    if (lang !== 'cs' && c === '/' && looksLikeRegexLiteral(raw, i)) {
+      const end = regexLiteralEnd(raw, i);
+      if (end > i) {
+        blank(i, end);
+        i = end;
+        continue;
+      }
     }
     if (lang === 'cs') {
       const lit = csLiteralEnd(raw, i);

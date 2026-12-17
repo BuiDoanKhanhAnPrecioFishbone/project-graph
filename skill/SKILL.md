@@ -8,7 +8,9 @@ description: Use when planning or making a code change of more than one function
 Use the graph loop before and during code changes of more than one function in a repository with `.graph/`.
 Before adding a new function, look for an existing function that already does the job and reuse it when appropriate.
 Invoke `pg` when it is on PATH, or use `node <repo>/bin/pg.mjs` when it is not.
-If `pg check` reports findings or a Stop-hook block appears, review and resolve them before stopping.
+If `pg check` reports findings or a Stop-hook block appears, resolve only findings on your own task's plan and on the
+files your task changed. Findings on other plans or other code are reported, not fixed. Never change code outside the
+task to clear a warning.
 
 1. Write `.graph/plans/<id>/plan.json` with steps containing `delta.add`, `delta.modify`, `delta.remove`, and `reuse` anchors.
 2. Run `pg plan impact <id> --step N`. Read callers, flows, twins, duplicate hints, and similar names. If a similar symbol already does the job, reuse it and put it in `reuse`.

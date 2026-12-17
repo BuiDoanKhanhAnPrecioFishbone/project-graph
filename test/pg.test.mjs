@@ -2938,7 +2938,14 @@ test('js stack: React Router JSX and object routes handle their page components'
   } finally { await closeFixture(f); }
 });
 
-test('phase 4 gate: multiline parameters and object return types stay one top-level function', () => {
+test('phase 4 correction: regex literals do not hide later top-level functions', async () => {
+  const source = await readFile(join(PRODUCT_ROOT, 'test', 'fixtures', 'js-stack', 'part-b', 'regex.js'), 'utf8');
+  const symbols = tsSymbols('regex.js', source).filter((symbol) => symbol.kind === 'Function');
+  assert.deepEqual(symbols.map((symbol) => symbol.name), ['first', 'second']);
+  assert.deepEqual(tsFacts('regex.js', source).metadata.nestedNames, []);
+});
+
+test('phase 4 gate: multiline parameters and object return types stay indexed', () => {
   const source = `export function pick(
   a: string,
   b: number,
@@ -2948,14 +2955,44 @@ test('phase 4 gate: multiline parameters and object return types stay one top-le
 }
 function outer() {
   const nested = () => 1;
-  return nested();
+  const x = values.find((value) => value);
+  return nested() + x;
 }
 `;
   const symbols = tsSymbols('pick.ts', source);
-  assert.deepEqual(symbols.filter((symbol) => symbol.kind === 'Function').map((symbol) => symbol.name), ['pick', 'outer']);
+  assert.deepEqual(symbols.filter((symbol) => symbol.kind === 'Function').map((symbol) => symbol.name).sort(), ['nested', 'outer', 'pick']);
   assert.equal(symbols.some((symbol) => symbol.name === 'values'), false);
-  assert.equal(symbols.some((symbol) => symbol.name === 'nested'), false);
+  assert.equal(symbols.some((symbol) => symbol.name === 'x'), false);
   assert.equal(symbols.find((symbol) => symbol.name === 'pick').endLine, 7);
+});
+
+test('phase 4 correction: nested arrows, function expressions and declarations are symbols but local values are not', () => {
+  const source = `export function Component({ items }) {
+  const handleClick = (item) => item.id;
+  const save = useCallback(function saveItem(item) {
+    return item.id;
+  }, []);
+  function reset() {
+    return items.length;
+  }
+  const selected = items.find((item) => item.id);
+  return <button onClick={handleClick}>Save</button>;
+}
+`;
+  const symbols = tsSymbols('component.tsx', source);
+  const names = symbols.filter((symbol) => symbol.kind === 'Function').map((symbol) => symbol.name);
+  assert.ok(names.includes('Component'));
+  assert.ok(names.includes('handleClick'));
+  assert.ok(names.includes('save'));
+  assert.ok(names.includes('reset'));
+  assert.equal(symbols.some((symbol) => symbol.name === 'selected'), false);
+});
+
+test('skill: pg checks are scoped to this task and changed files', async () => {
+  const skill = await readFile(join(PRODUCT_ROOT, 'skill', 'SKILL.md'), 'utf8');
+  assert.match(skill, /resolve only findings on your own task's plan and on the\s+files your task changed/);
+  assert.match(skill, /Findings on other plans or other code are reported, not fixed/);
+  assert.match(skill, /Never change code outside the\s+task to clear a warning/);
 });
 
 test('phase 4 gate: changed routes do not produce caller warnings', async () => {
