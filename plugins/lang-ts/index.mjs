@@ -105,7 +105,13 @@ function arrowParameterEnd(text, start) {
   }
   if (text[cursor] === '(') {
     const close = matchingCloseParen(text, cursor);
-    return close < 0 ? -1 : close + 1;
+    if (close >= 0) return close + 1;
+    for (let candidate = cursor + 1; candidate < text.length; candidate++) {
+      if (text[candidate] !== '(' || !/^\s*\(*\s*$/.test(text.slice(cursor, candidate))) continue;
+      const nestedClose = matchingCloseParen(text, candidate);
+      if (nestedClose >= 0) return nestedClose + 1;
+    }
+    return -1;
   }
   const identifier = text.slice(cursor).match(/^[A-Za-z_$][\w$]*/)?.[0];
   return identifier ? cursor + identifier.length : -1;
@@ -123,6 +129,16 @@ function isArrowBinding(text) {
   if (callOpen < 0) return false;
   const callbackEnd = arrowParameterEnd(text, callOpen + 1);
   return callbackEnd >= 0 && validArrowHead(text, callbackEnd);
+}
+
+function findArrow(code, start) {
+  for (let cursor = start; cursor < code.length;) {
+    const arrow = code.indexOf('=>', cursor);
+    if (arrow < 0 || arrow - start > 400) return -1;
+    if (isArrowBinding(code.slice(start, arrow))) return arrow;
+    cursor = arrow + 2;
+  }
+  return -1;
 }
 
 function functionExpressionParameterOpen(text) {
@@ -597,8 +613,8 @@ export function indexTs(rel, raw) {
       });
       continue;
     }
-    const arrow = code.indexOf('=>', after);
-    if (arrow < 0 || arrow - after > 400) continue;
+    const arrow = findArrow(code, after);
+    if (arrow < 0) continue;
     const between = code.slice(after, arrow);
     if (between.includes(';') || /\n\s*(const|let|var|function|export|return)\b/.test(between)) continue;
     if (!isArrowBinding(between)) continue;
