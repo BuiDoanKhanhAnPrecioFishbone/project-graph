@@ -378,6 +378,12 @@ function markdownWarnings(item) {
   return [...(item.warn ?? [])].sort((a, b) => markdownWarningRank(a) - markdownWarningRank(b));
 }
 
+function warningItemOrder(a, b) {
+  return Number(a.test === true) - Number(b.test === true) ||
+    (Math.min(...(a.warn ?? []).map(markdownWarningRank)) - Math.min(...(b.warn ?? []).map(markdownWarningRank))) ||
+    String(a.file ?? '').localeCompare(String(b.file ?? '')) || (a.start ?? 0) - (b.start ?? 0);
+}
+
 function markdownDiff(blocks) {
   const byFile = new Map();
   for (const block of blocks ?? []) {
@@ -473,11 +479,7 @@ export function renderViewMarkdown(data, options = {}) {
   ];
   const warned = new Set();
   const warningItems = items.filter((item) => (item.warn ?? []).length)
-    .sort((a, b) => {
-      const rank = (item) => Math.min(...(item.warn ?? []).map(markdownWarningRank));
-      return rank(a) - rank(b) || String(a.file ?? '').localeCompare(String(b.file ?? '')) ||
-        (a.start ?? 0) - (b.start ?? 0);
-    });
+    .sort(warningItemOrder);
   if (warningItems.length) {
     lines.push('', '## 1. Warnings');
     for (const item of warningItems) {

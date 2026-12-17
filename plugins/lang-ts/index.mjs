@@ -8,8 +8,8 @@
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'ts';
-export const version = '13';
-export const extensions = ['.ts', '.tsx', '.js', '.mjs'];
+export const version = '14';
+export const extensions = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
 const bodyTokens = (safe, start, end) => tokens(safe.slice(start, end));
@@ -76,6 +76,40 @@ function matchingCloseParen(safe, open) {
     }
   }
   return -1;
+}
+
+function functionBodyOpen(code, F, close) {
+  let cursor = close + 1;
+  while (cursor < F.n && code[cursor] !== '{' && code[cursor] !== ';') cursor++;
+  if (code[cursor] !== '{') return -1;
+  if (/^:\s*$/.test(code.slice(close + 1, cursor).trim())) {
+    const typeClose = F.braceMatch[cursor];
+    if (typeClose < 0) return -1;
+    cursor = typeClose + 1;
+    while (cursor < F.n && code[cursor] !== '{' && code[cursor] !== ';') cursor++;
+  }
+  return code[cursor] === '{' ? cursor : -1;
+}
+
+function cjsExports(raw) {
+  const names = new Set();
+  for (const match of raw.matchAll(/(?:module\.)?exports\s*=\s*\{([\s\S]*?)\}/g)) {
+    for (const part of splitParams(match[1])) {
+      const property = part.split(':', 1)[0].trim();
+      const value = part.includes(':') ? part.slice(part.indexOf(':') + 1).trim() : property;
+      if (/^[A-Za-z_$][\w$]*$/.test(property)) names.add(property);
+      if (/^[A-Za-z_$][\w$]*$/.test(value)) names.add(value);
+    }
+  }
+  for (const match of raw.matchAll(/(?:module\.)?exports\.([A-Za-z_$][\w$]*)\s*=/g)) names.add(match[1]);
+  for (const match of raw.matchAll(/module\.exports\s*=\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/g)) names.add(match[1]);
+  for (const match of raw.matchAll(/(?:module\.)?exports\.[A-Za-z_$][\w$]*\s*=\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/g)) names.add(match[1]);
+  return names;
+}
+
+function literalValue(text) {
+  const match = /^\s*(['"`])([\s\S]*?)\1\s*$/.exec(text);
+  return match?.[2] ?? null;
 }
 
 function ownParameterText(safe, start, symbolName) {
@@ -268,6 +302,7 @@ function typeSymbols(rel, raw, safe, F) {
 export function symbols(rel, raw, sanitizeFn = sanitize) {
   const safe = sanitizeFn(raw, 'ts');
   const idx = indexTs(rel, raw);
+  const exportedNames = cjsExports(raw);
   const lines = raw.split('\n');
   const result = [...typeSymbols(rel, raw, safe, idx.F), ...testCaseSymbols(rel, raw, idx.F)];
   for (const fn of idx.functions) {
@@ -289,6 +324,7 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
       name: fn.name, kind: 'Function', filePath: rel, startLine, endLine,
       lines: endLine - startLine + 1,
       isExported: /^\s*export\b/.test(definition) || new RegExp(`\\bexport\\s*\\{[^}]*\\b${fn.name}\\b`).test(raw),
+      cjsExported: exportedNames.has(fn.name),
       bodyTokens: bodyTokens(safe, start, end),
       bodyShapeTokens: bodyShapeTokens(raw, safe, start, end, fn.name),
     });
@@ -303,6 +339,7 @@ export function symbols(rel, raw, sanitizeFn = sanitize) {
       });
     }
   }
+  result.push(...(idx.routes ?? []));
   return result;
 }
 
@@ -311,11 +348,16 @@ function callSites(rel, raw, idx) {
   const lineOf = (offset) => (raw.slice(0, offset).match(/\n/g) ?? []).length + 1;
   const scan = (enclosing, start, end) => {
     const body = raw.slice(start, end);
+    for (const match of body.matchAll(/require\s*\(\s*(['"])([^'"]+)\1\s*\)\s*\.\s*([A-Za-z_$][\w$]*)\s*\(/g)) {
+      sites.push({ enclosing, name: match[3], receiver: null, requireFrom: match[2], line: lineOf(start + match.index) });
+    }
     // `function name(` declares a nested function; it is not a call.
     for (const match of body.matchAll(/(?<![\w$.])(?<!\bfunction\s*\*?\s*)([A-Za-z_$][\w$]*)\s*\(/g)) {
+      if (match[1] === 'require') continue;
       sites.push({ enclosing, name: match[1], receiver: null, line: lineOf(start + match.index) });
     }
     for (const match of body.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\.\s*([A-Za-z_$][\w$]*)\s*\(/g)) {
+      if (/require\s*\(\s*['"][^'"]+['"]\s*$/.test(body.slice(Math.max(0, match.index - 80), match.index))) continue;
       sites.push({ enclosing, name: match[2], receiver: match[1], line: lineOf(start + match.index) });
     }
     const code = idx.F.code.slice(start, end);
@@ -341,10 +383,102 @@ function callSites(rel, raw, idx) {
 
 export function facts(rel, raw, sanitizeFn = sanitize) {
   const idx = indexTs(rel, raw);
-  return { symbols: symbols(rel, raw, sanitizeFn), imports: idx.imports, callSites: callSites(rel, raw, idx) };
+  return {
+    symbols: symbols(rel, raw, sanitizeFn), imports: idx.imports, callSites: callSites(rel, raw, idx),
+    metadata: { nestedNames: idx.nestedNames },
+  };
 }
 
 const QUERY_VARS = new Set(['qs', 'query', 'search', 'params', 'qstr']);
+
+function routeHandlerName(path) {
+  const clean = String(path ?? 'route').replace(/[^A-Za-z0-9_$]+/g, '_').replace(/^(\d)/, '_$1');
+  return `${clean || 'route'}Handler`;
+}
+
+function routeSymbols(rel, raw, code, F) {
+  const routes = [];
+  const inlineFunctions = [];
+  const addRoute = (name, method, handler, start, end, inlineStart = -1) => {
+    if (!name || !handler) return;
+    let handlerName = handler;
+    if (inlineStart >= 0) {
+      handlerName = routeHandlerName(name);
+      const firstBody = code.indexOf('{', inlineStart);
+      const bodyStart = firstBody >= 0 ? firstBody : inlineStart;
+      const bodyEnd = firstBody >= 0 ? F.braceMatch[firstBody] : end;
+      if (bodyEnd < 0) return;
+      inlineFunctions.push({
+        name: handlerName, file: rel, body: [bodyStart, bodyEnd],
+        line: F.lineOf(inlineStart), endLine: F.lineOf(bodyEnd),
+      });
+    }
+    routes.push({
+      name, kind: 'Route', method, filePath: rel,
+      startLine: F.lineOf(start), endLine: F.lineOf(end),
+      lines: F.lineOf(end) - F.lineOf(start) + 1, handler: handlerName,
+      bodyTokens: bodyTokens(code, start, end),
+      bodyShapeTokens: bodyShapeTokens(raw, code, start, end, handlerName),
+    });
+  };
+  for (const match of raw.matchAll(/\bapp\.http\s*\(/g)) {
+    const open = raw.indexOf('(', match.index);
+    const close = open >= 0 ? F.parenMatch[open] : -1;
+    if (open < 0 || close < 0) continue;
+    const parts = splitTopLevel(code, open + 1, close);
+    const name = literalValue(raw.slice(parts[0][0], parts[0][1]).trim());
+    if (!parts[1]) continue;
+    const objectOpen = raw.indexOf('{', parts[1][0]);
+    const objectClose = objectOpen >= 0 ? F.braceMatch[objectOpen] : -1;
+    if (objectOpen < 0 || objectClose < 0) continue;
+    const object = raw.slice(objectOpen + 1, objectClose);
+    const route = literalValue(object.match(/\broute\s*:\s*(['"`][\s\S]*?['"`])/)?.[1]) ?? name;
+    const methodsMatch = object.match(/\bmethods\s*:\s*\[([^\]]*)\]/);
+    const methods = methodsMatch
+      ? [...methodsMatch[1].matchAll(/(['"`])([A-Za-z]+)\1/g)].map((item) => item[2].toUpperCase())
+      : ['ANY'];
+    const handlerMatch = /\bhandler\s*:\s*/.exec(object);
+    if (!handlerMatch) continue;
+    const handlerOffset = objectOpen + 1 + handlerMatch.index + handlerMatch[0].length;
+    const handlerText = raw.slice(handlerOffset, objectClose);
+    const inline = /^(?:async\s+)?function\b/.test(handlerText) ||
+      /^(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/.test(handlerText);
+    const handler = inline ? routeHandlerName(route) : handlerText.match(/^([A-Za-z_$][\w$]*)/)?.[1];
+    for (const method of methods) addRoute(route, method, handler, match.index, close, inline ? handlerOffset : -1);
+  }
+  for (const match of raw.matchAll(/<Route\b/g)) {
+    const tagEnd = raw.indexOf('>', match.index);
+    if (tagEnd < 0) continue;
+    const props = raw.slice(match.index, tagEnd);
+    const path = literalValue(props.match(/\bpath\s*=\s*(['"][\s\S]*?['"])/)?.[1]);
+    const handler = props.match(/\bComponent\s*=\s*\{\s*([A-Z][\w$]*(?:\.[A-Z][\w$]*)?)\s*\}/)?.[1]
+      ?? props.match(/\belement\s*=\s*\{\s*<\s*([A-Z][\w$]*(?:\.[A-Z][\w$]*)?)/)?.[1];
+    addRoute(path, 'ROUTE', handler, match.index, tagEnd);
+  }
+  const routeObjects = [];
+  for (let open = 0; open < raw.length; open++) {
+    if (raw[open] !== '{') continue;
+    const close = F.braceMatch[open];
+    if (close < 0) continue;
+    const object = raw.slice(open, close + 1);
+    const path = literalValue(object.match(/^\{\s*path\s*:\s*(['"][\s\S]*?['"])/)?.[1]);
+    if (!path) continue;
+    const handler = object.match(/\bComponent\s*:\s*([A-Z][\w$]*(?:\.[A-Z][\w$]*)?)/)?.[1]
+      ?? object.match(/\belement\s*:\s*<\s*([A-Z][\w$]*(?:\.[A-Z][\w$]*)?)/)?.[1];
+    routeObjects.push({ open, close, path, handler });
+  }
+  const joinPath = (parent, child) => child.startsWith('/') ? child :
+    `${parent.replace(/\/+$/, '')}/${child.replace(/^\/+/, '')}`.replace(/^\/+/, '/');
+  for (const routeObject of routeObjects) {
+    const parent = routeObjects
+      .filter((candidate) => candidate.open < routeObject.open && candidate.close > routeObject.close &&
+        /\bchildren\s*:/.test(raw.slice(candidate.open, routeObject.open)))
+      .sort((a, b) => (b.open - a.open))[0];
+    const path = parent ? joinPath(parent.path, routeObject.path) : routeObject.path;
+    addRoute(path, 'ROUTE', routeObject.handler, routeObject.open, routeObject.close);
+  }
+  return { routes, inlineFunctions };
+}
 
 export function indexTs(rel, raw) {
   const F = indexFile(rel, raw, 'ts');
@@ -371,16 +505,26 @@ export function indexTs(rel, raw) {
   }
 
   const functions = [];
-  for (const m of code.matchAll(/(?:^|\n)\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*(?:<[^>\n]*>)?\s*\(/g)) {
+  const nestedNames = [];
+  for (const m of code.matchAll(/(?:^|\n)\s*(?:(?:export\s+(?:default\s+)?)|(?:(?:module\.)?exports(?:\.[A-Za-z_$][\w$]*)?\s*=\s*))?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*(?:<[^>\n]*>)?\s*\(/g)) {
+    const nameOffset = m.index + m[0].lastIndexOf(m[1]);
+    if (F.depth[nameOffset] !== 0) {
+      nestedNames.push(m[1]);
+      continue;
+    }
     const open = m.index + m[0].length - 1;
     const close = F.parenMatch[open];
     if (close < 0) continue;
-    let b = close + 1;
-    while (b < F.n && code[b] !== '{' && code[b] !== ';') b++;
+    const b = functionBodyOpen(code, F, close);
     if (code[b] !== '{') continue;
     functions.push({ name: m[1], file: rel, body: [b, F.braceMatch[b]], line: F.lineOf(m.index), endLine: F.lineOf(F.braceMatch[b]) });
   }
   for (const m of code.matchAll(/(?:^|\n)\s*(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*/g)) {
+    const nameOffset = m.index + m[0].lastIndexOf(m[1]);
+    if (F.depth[nameOffset] !== 0) {
+      nestedNames.push(m[1]);
+      continue;
+    }
     const after = m.index + m[0].length;
     const arrow = code.indexOf('=>', after);
     if (arrow < 0 || arrow - after > 400) continue;
@@ -406,6 +550,20 @@ export function indexTs(rel, raw) {
     }
     functions.push({ name: m[1], file: rel, body: span, line: F.lineOf(m.index), endLine: F.lineOf(span[1]) });
   }
+  for (const m of code.matchAll(/(?:^|\n)\s*(?:module\.)?exports\.([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/g)) {
+    const nameOffset = m.index + m[0].lastIndexOf(m[1]);
+    if (F.depth[nameOffset] !== 0) continue;
+    const arrow = code.indexOf('=>', m.index);
+    let b = arrow + 2;
+    while (b < F.n && /\s/.test(code[b])) b++;
+    let span;
+    if (code[b] === '{') span = [b, F.braceMatch[b]];
+    else {
+      const semicolon = code.indexOf(';', b);
+      span = [b, semicolon < 0 ? F.n : semicolon];
+    }
+    functions.push({ name: m[1], file: rel, body: span, line: F.lineOf(m.index), endLine: F.lineOf(span[1]) });
+  }
 
   const imports = [];
   for (const m of raw.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g)) {
@@ -419,7 +577,21 @@ export function indexTs(rel, raw) {
   for (const m of raw.matchAll(/import\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s*['"]([^'"]+)['"]/g)) {
     imports.push({ imported: '*', local: m[1], namespace: true, from: m[2], line: F.lineOf(m.index) });
   }
-  return { rel, F, objects, functions, imports };
+  for (const m of raw.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\s*\(\s*(['"])([^'"]+)\2\s*\)/g)) {
+    imports.push({ imported: '*', local: m[1], namespace: true, from: m[3], line: F.lineOf(m.index), commonjs: true });
+  }
+  for (const m of raw.matchAll(/\b(?:const|let|var)\s*\{([^}]*)\}\s*=\s*require\s*\(\s*(['"])([^'"]+)\2\s*\)/g)) {
+    for (const part of m[1].split(',')) {
+      const [imported, local] = part.trim().split(/\s*:\s*/);
+      if (imported) imports.push({ imported, local: local ?? imported, from: m[3], line: F.lineOf(m.index), commonjs: true });
+    }
+  }
+  for (const m of raw.matchAll(/require\s*\(\s*(['"])([^'"]+)\1\s*\)\s*\.\s*([A-Za-z_$][\w$]*)\s*\(/g)) {
+    imports.push({ imported: m[3], local: m[3], from: m[2], line: F.lineOf(m.index), commonjs: true });
+  }
+  const parsedRoutes = routeSymbols(rel, raw, code, F);
+  functions.push(...parsedRoutes.inlineFunctions);
+  return { rel, F, objects, functions, imports, routes: parsedRoutes.routes, nestedNames };
 }
 
 // Calls of fetch(...) / request(...) inside code[start, end). Returns raw first argument and HTTP method.

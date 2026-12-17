@@ -26,7 +26,7 @@ function expandFacts(facts, tokenTable = [], mode = 'all') {
   if (typeof facts.symbols === 'string') {
     const symbols = unpack(facts.symbols);
     if (!symbols) return null;
-    if (mode === 'symbols') return { symbols };
+    if (mode === 'symbols') return { symbols, metadata: facts.metadata };
     const imports = unpack(facts.imports) ?? [];
     const callSites = unpack(facts.callSites) ?? [];
     facts = { ...facts, symbols, imports, callSites };

@@ -29,7 +29,7 @@ import { captureStep } from '../core/capture.mjs';
 import { planMain } from '../core/plan-cli.mjs';
 import { baseFor } from '../core/base.mjs';
 import { buildBlocks, buildReviewItems, parseArgs as parseViewArgs, parseViewPatch, placedLineCount, renderViewHtml, renderViewMarkdown } from '../core/view.mjs';
-import { symbols as tsSymbols } from '../plugins/lang-ts/index.mjs';
+import { facts as tsFacts, symbols as tsSymbols } from '../plugins/lang-ts/index.mjs';
 
 const PRODUCT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const FAKE_ROOT = mkdtempSync(join(tmpdir(), 'graph-fake-root-'));
@@ -1853,7 +1853,7 @@ async function graphFixture({
   const root = await mkdtemp(join(tmpdir(), 'graph-full-loop-'));
   await mkdir(join(root, '.graph', 'plans'), { recursive: true });
   await writeFile(join(root, '.graph', 'graph.json'), JSON.stringify({
-    engine: 'local', codeExtensions: ['.ts', '.cs'], exclude: ['.graph/**'],
+    engine: 'local', codeExtensions: ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.cs'], exclude: ['.graph/**'],
     testGlobs: ['**/tests/**', '**/*.test.*', '**/test/**'], pageGlobs: [],
     ...(plugins ? { plugins } : {}),
   }));
@@ -2811,4 +2811,182 @@ test('check json: callers are complete and unique past 21', async () => {
     assert.equal(anchors.length, 25);
     assert.equal(new Set(anchors).size, 25);
   } finally { await closeFixture(f); }
+});
+
+test('js stack: JSX and CommonJS extensions are indexed like JavaScript', async () => {
+  const f = await graphFixture({
+    fileName: 'component.jsx',
+    source: 'export function Panel() { return <div />; }\n',
+    extraFiles: { 'module.cjs': 'module.exports = function load() { return 1; };\n' },
+  });
+  try {
+    const engine = createLocalEngine({
+      root: f.root,
+      config: { codeExtensions: ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'], exclude: [], testGlobs: [] },
+    });
+    const symbols = await engine.symbolsInFiles(['component.jsx', 'module.cjs']);
+    assert.ok(symbols.some((symbol) => symbol.filePath === 'component.jsx' && symbol.name === 'Panel'));
+    assert.ok(symbols.some((symbol) => symbol.filePath === 'module.cjs' && symbol.name === 'load'));
+  } finally { await closeFixture(f); }
+});
+
+test('js stack: CommonJS destructuring, namespace and direct require calls resolve', async () => {
+  const f = await graphFixture({
+    fileName: 'module.cjs',
+    source: [
+      'function format(value) { return value; }',
+      'function parse(value) { return value; }',
+      'module.exports = { format, parse };',
+    ].join('\n'),
+    extraFiles: {
+      'consumer.cjs': [
+        "const { format, parse } = require('./module');",
+        "const tools = require('./module');",
+        "function render(value) { return tools.format(format(parse(value))); }",
+        "function direct(value) { return require('./module').parse(value); }",
+      ].join('\n'),
+    },
+  });
+  try {
+    const graph = await createLocalEngine({
+      root: f.root,
+      config: { codeExtensions: ['.cjs'], exclude: [], testGlobs: [] },
+    }).projectGraph();
+    const calls = graph.edges.filter((edge) => edge.kind === 'CALLS');
+    assert.deepEqual(calls.map((edge) => edge.to).sort(), [
+      'module.cjs#format', 'module.cjs#parse', 'module.cjs#parse',
+    ]);
+    assert.equal(graph.edges.filter((edge) => edge.kind === 'IMPORTS').length, 3);
+  } finally { await closeFixture(f); }
+});
+
+test('js stack: CommonJS exports make functions part of the public surface', () => {
+  const source = 'function format(value) { return value; }\nexports.format = format;\n';
+  const symbol = tsSymbols('module.cjs', source).find((item) => item.name === 'format');
+  assert.equal(symbol.cjsExported, true);
+  assert.equal(surfaceNode(symbol, new Map([['module.cjs', source]])).surface, true);
+});
+
+test('js stack: CommonJS assignment exports index named and property functions', () => {
+  const source = [
+    'module.exports = function load() { return 1; };',
+    'module.exports.run = function namedRun() { return 2; };',
+    'exports.parse = (value) => value;',
+  ].join('\n');
+  const symbols = tsSymbols('module.cjs', source).filter((symbol) => symbol.kind === 'Function');
+  assert.deepEqual(symbols.map((symbol) => symbol.name), ['load', 'namedRun', 'parse']);
+  assert.equal(symbols.every((symbol) => symbol.cjsExported), true);
+});
+
+test('js stack: Azure Functions routes create HANDLES edges for imported and inline handlers', async () => {
+  const f = await graphFixture({
+    fileName: 'handler.js',
+    source: 'export function listItems() { return []; }\n',
+    extraFiles: {
+      'api.js': [
+        "import { listItems } from './handler';",
+        "app.http('items', { route: 'items/{id}', methods: ['GET'], handler: listItems });",
+        "app.http('health', { handler: (request) => ({ status: 200, request }) });",
+      ].join('\n'),
+    },
+  });
+  try {
+    const graph = await createLocalEngine({
+      root: f.root,
+      config: { codeExtensions: ['.js'], exclude: [], testGlobs: [] },
+    }).projectGraph();
+    assert.ok(graph.edges.some((edge) =>
+      edge.kind === 'HANDLES' && edge.from === 'GET items/{id}' && edge.to === 'handler.js#listItems'));
+    assert.ok(graph.edges.some((edge) =>
+      edge.kind === 'HANDLES' && edge.from === 'ANY health' && edge.to === 'api.js#healthHandler'));
+  } finally { await closeFixture(f); }
+});
+
+test('js stack: route anchors with missing methods resolve as all methods', async () => {
+  const f = await graphFixture({
+    fileName: 'api.js',
+    source: "app.http('health', { handler: (request) => request });\n",
+  });
+  try {
+    const engine = createLocalEngine({
+      root: f.root,
+      config: { codeExtensions: ['.js'], exclude: [], testGlobs: [] },
+    });
+    assert.equal((await engine.resolveAnchor('POST health')).resolved, true);
+  } finally { await closeFixture(f); }
+});
+
+test('js stack: React Router JSX and object routes handle their page components', async () => {
+  const f = await graphFixture({
+    fileName: 'router.jsx',
+    source: [
+      'function Page() { return <main />; }',
+      'function Settings() { return <section />; }',
+      'const routes = [{ path: "/home", element: <Page /> }, { path: "/settings", Component: Settings }, { path: "/admin", children: [{ path: "users", element: <Page /> }] }];',
+      'function Shell() { return <Page />; }',
+    ].join('\n'),
+  });
+  try {
+    const graph = await createLocalEngine({
+      root: f.root,
+      config: { codeExtensions: ['.jsx'], exclude: [], testGlobs: [] },
+    }).projectGraph();
+    assert.ok(graph.edges.some((edge) => edge.kind === 'HANDLES' && edge.from === 'ROUTE /home' && edge.to === 'router.jsx#Page'));
+    assert.ok(graph.edges.some((edge) => edge.kind === 'HANDLES' && edge.from === 'ROUTE /settings' && edge.to === 'router.jsx#Settings'));
+    assert.ok(graph.edges.some((edge) => edge.kind === 'HANDLES' && edge.from === 'ROUTE /admin/users' && edge.to === 'router.jsx#Page'));
+    assert.ok(graph.edges.some((edge) => edge.kind === 'CALLS' && edge.from === 'router.jsx#Shell' && edge.to === 'router.jsx#Page'));
+  } finally { await closeFixture(f); }
+});
+
+test('phase 4 gate: multiline parameters and object return types stay one top-level function', () => {
+  const source = `export function pick(
+  a: string,
+  b: number,
+): { x: string; y: number } {
+  const values = [a, b];
+  return { x: a, y: b };
+}
+function outer() {
+  const nested = () => 1;
+  return nested();
+}
+`;
+  const symbols = tsSymbols('pick.ts', source);
+  assert.deepEqual(symbols.filter((symbol) => symbol.kind === 'Function').map((symbol) => symbol.name), ['pick', 'outer']);
+  assert.equal(symbols.some((symbol) => symbol.name === 'values'), false);
+  assert.equal(symbols.some((symbol) => symbol.name === 'nested'), false);
+  assert.equal(symbols.find((symbol) => symbol.name === 'pick').endLine, 7);
+});
+
+test('phase 4 gate: changed routes do not produce caller warnings', async () => {
+  const result = await runCheck({
+    ...fakeContext({
+      diff: { files: new Map([['api.js', { path: 'api.js', added: [[1, 1]], deleted: [], newFile: false }]]), changedFiles: ['api.js'], removedFiles: [] },
+      symbols: [{ name: '/items', kind: 'Route', method: 'GET', filePath: 'api.js', startLine: 1, endLine: 3, handler: 'api.js#handler' }],
+      source: new Map([['api.js', "app.http('items', { handler });\n\n\nexport function PublicApi() { return 1; }\n"]]),
+      graph: { edges: [{ kind: 'CALLS', from: 'api.js#PublicApi', to: 'GET /items', status: 'exact', line: 4 }] },
+      allSymbols: [{ name: 'PublicApi', kind: 'Function', filePath: 'api.js', startLine: 4, endLine: 4, isExported: true }],
+      noIndex: true,
+    }),
+  });
+  assert.equal(result.warnings.some((warning) => warning.startsWith('caller not reviewed:')), false);
+});
+
+test('phase 4 gate: view warning order puts code before test items in markdown and HTML', () => {
+  const data = markdownData({
+    files: [{ file: 'z.ts', add: 1, del: 0, test: false }, { file: 'a.test.ts', add: 1, del: 0, test: true }],
+    nodes: [
+      { id: 'a.test.ts#test', name: 'test', kind: 'TestCase', file: 'a.test.ts', start: 1, end: 1, plan: 'planned', test: true, blocks: [{ file: 'a.test.ts', at: 1, add: 1, del: 0, lines: [['+', null, 1, 'test warning;']] }], warn: [{ kind: 'twin', text: 'test warning' }] },
+      { id: 'z.ts#code', name: 'code', kind: 'Function', file: 'z.ts', start: 1, end: 1, plan: 'planned', test: false, blocks: [{ file: 'z.ts', at: 1, add: 1, del: 0, lines: [['+', null, 1, 'code warning;']] }], warn: [{ kind: 'twin', text: 'code warning' }] },
+    ],
+  });
+  const md = renderViewMarkdown(data);
+  assert.ok(md.indexOf('+code warning;') < md.indexOf('+test warning;'));
+  const html = renderViewHtml(data);
+  assert.match(html, /if \(filter === 'warn'\) result\.sort\(\(a, b\) => Number\(a\.test === true\) - Number\(b\.test === true\)/);
+});
+
+test('phase 4 gate: printed lines placed uses linePlaced, not only the orphan fallback', () => {
+  const md = renderViewMarkdown(markdownData({ linePlaced: 3, lineTotal: 5, lineOrphan: 5 }));
+  assert.match(md, /lines placed 3\/5/);
 });

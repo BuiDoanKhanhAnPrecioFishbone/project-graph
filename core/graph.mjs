@@ -3,7 +3,7 @@ import { dirname, extname, join, normalize, relative, resolve } from 'node:path'
 import { BCL_STATIC } from '../plugins/lang-csharp/index.mjs';
 import { matchesGlob } from './config.mjs';
 
-const TS_EXTENSIONS = ['.ts', '.tsx', '.js', '.mjs'];
+const TS_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'];
 const CS_NOISE = new Set(['Select', 'Where', 'Any', 'First', 'FirstOrDefault', 'ToList', 'Count', 'Add', 'Remove', 'ToString']);
 
 const fullName = (symbol) => symbol.className ? `${symbol.className}.${symbol.name}` : symbol.name;
@@ -107,11 +107,23 @@ function buildTsEdges(facts, options, edges, unresolved) {
       if (!source) { unresolved.set(fact.filePath, (unresolved.get(fact.filePath) ?? 0) + 1); continue; }
       const from = anchorOf(source);
       let candidates = [];
-      const imported = imports.get(site.receiver ?? site.name);
+      const imported = site.requireFrom
+        ? { imported: site.name, local: site.name, from: site.requireFrom, commonjs: true }
+        : imports.get(site.receiver ?? site.name);
       if (imported) {
-        const targetFact = byFile.get(imported.targetFile);
-        candidates = symbolFor(targetFact, site.name, site.receiver && !imported.namespace ? imported.imported : null);
-        if (!site.receiver && candidates.length === 0) candidates = symbolFor(targetFact, imported.imported);
+        const targetFile = imported.targetFile ?? resolveImport(fact.filePath, imported.from, options);
+        const targetFact = byFile.get(targetFile);
+        if (imported.namespace && !site.receiver && !site.requireFrom) {
+          candidates = (targetFact?.symbols ?? []).filter((symbol) =>
+            (symbol.isExported || symbol.cjsExported) && symbol.kind !== 'TestCase');
+        } else {
+          candidates = symbolFor(targetFact, site.name, site.receiver && !imported.namespace ? imported.imported : null);
+          if (candidates.length === 0) candidates = symbolFor(targetFact, imported.imported);
+          if (candidates.length === 0 && imported.namespace) {
+            candidates = (targetFact?.symbols ?? []).filter((symbol) =>
+              (symbol.isExported || symbol.cjsExported) && symbol.name === site.name);
+          }
+        }
       } else if (site.receiver) {
         candidates = symbolFor(fact, site.name, site.receiver);
       } else {
@@ -121,6 +133,20 @@ function buildTsEdges(facts, options, edges, unresolved) {
       if (candidates.length === 1) addEdge(edges, { kind: 'CALLS', from, to: anchorOf(candidates[0]), status: 'exact', line: site.line, via });
       else if (candidates.length > 1) unresolved.set(fact.filePath, (unresolved.get(fact.filePath) ?? 0) + 1);
       else unresolved.set(fact.filePath, (unresolved.get(fact.filePath) ?? 0) + 1);
+    }
+    for (const route of fact.symbols?.filter((symbol) => symbol.kind === 'Route') ?? []) {
+      const imported = imports.get(route.handler);
+      let candidates;
+      if (imported) {
+        const targetFile = resolveImport(fact.filePath, imported.from, options);
+        const targetFact = byFile.get(targetFile);
+        candidates = symbolFor(targetFact, imported.imported);
+      } else {
+        candidates = symbolFor(fact, route.handler);
+      }
+      if (candidates?.length === 1) addEdge(edges, {
+        kind: 'HANDLES', from: anchorOf(route), to: anchorOf(candidates[0]), status: 'exact',
+      });
     }
   }
 }

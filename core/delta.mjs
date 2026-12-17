@@ -66,7 +66,7 @@ export function surfaceNode(symbol, sources = new Map(), config = {}) {
   }
   const line = sourceLine(sources.get(path), Number(symbol.startLine));
   const extension = extname(path);
-  const exported = /^\s*export\b/.test(line) ||
+  const exported = symbol.cjsExported === true || /^\s*export\b/.test(line) ||
     new RegExp(`\\bexport\\s*\\{[^}]*\\b${symbol.name}\\b`).test(sources.get(path) ?? '');
   const publicMember = extension === '.cs' && /^\s*public\b/.test(line);
   const surface = ['Route', 'Class', 'Interface'].includes(symbol.kind) ||

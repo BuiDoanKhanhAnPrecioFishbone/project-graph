@@ -236,7 +236,7 @@ const ro = new ResizeObserver(drawMap); ro.observe($('map'))
 // ---- list
 const CH = [['all', 'All'], ['todo', 'To review'], ['warn', 'Warnings'], ['extra', 'Not planned'], ['planned', 'Planned']]
 function visible() {
-  return items.filter(i => {
+  const result = items.filter(i => {
     if (fileF && fileKey(i) !== fileF && i.file !== fileF) return false
     if (q && !(i.id + ' ' + (i.file || '')).toLowerCase().includes(q)) return false
     if (filter === 'todo') return !done[i.id]
@@ -246,6 +246,8 @@ function visible() {
     if (filter === 'other') return !!i.other
     return true
   })
+  if (filter === 'warn') result.sort((a, b) => Number(a.test === true) - Number(b.test === true) || (a.file || '').localeCompare(b.file || '') || (a.start || 0) - (b.start || 0))
+  return result
 }
 function renderList() {
   $('chips').innerHTML = CH.map(([k, l]) => `<button class="chip" data-c="${k}" aria-pressed="${filter === k}">${l}</button>`).join('') + (fileF ? `<button class="chip" data-c="nofile" aria-pressed="true">${esc(base(fileF))} ×</button>` : '')

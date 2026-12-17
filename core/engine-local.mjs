@@ -39,7 +39,7 @@ function gitFiles(root, config) {
 }
 
 function routeMatches(route, method, path) {
-  if (route.method.toLowerCase() !== method.toLowerCase()) return false;
+  if (!['any', '*', method.toLowerCase()].includes(String(route.method).toLowerCase())) return false;
   const actual = route.name.split('/').filter(Boolean);
   const planned = path.split('/').filter(Boolean);
   return actual.length === planned.length &&
@@ -111,7 +111,7 @@ export function createLocalEngine({ root = process.cwd(), config = {}, plugins =
       return { resolved: symbols.some((symbol) => {
         const full = symbol.className ? `${symbol.className}.${symbol.name}` : symbol.name;
         return full === name || symbol.name === name;
-      }) };
+      }) || (facts.get(filePath)?.metadata?.nestedNames ?? []).includes(name) };
     },
     async projectGraph(options = {}) {
       if (!facts.size || indexMode !== 'all') await index(allFiles());

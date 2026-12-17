@@ -3,7 +3,7 @@ import { extname, join, resolve } from 'node:path';
 import { matchesGlob, readGraphConfig } from './config.mjs';
 import { createLocalEngine } from './engine-local.mjs';
 
-const TS_EXTENSIONS = new Set(['.js', '.mjs', '.ts', '.tsx']);
+const TS_EXTENSIONS = new Set(['.js', '.jsx', '.cjs', '.mjs', '.ts', '.tsx']);
 
 function randomUnit(seed) {
   let state = Number(seed) >>> 0;
