@@ -5,19 +5,13 @@
     {
       "n": 1,
       "delta": {
-        "add": [
-          "test/fixtures/init-generated-file/src/lib/tokens.generated.ts",
-          "test/fixtures/init-generated-file/src/lib/util.ts",
-          "test/fixtures/init-migrations-many/src/Migrations/One.Designer.cs",
-          "test/fixtures/init-migrations-many/src/Migrations/Two.Designer.cs",
-          "test/fixtures/init-migrations-many/src/Migrations/Three.Designer.cs",
-          "test/fixtures/init-migrations-many/src/Migrations/Four.Designer.cs",
-          "test/fixtures/init-migrations-many/src/Migrations/Five.Designer.cs"
-        ],
+        "add": [],
         "modify": [
           "core/init.mjs#generatedDupExcludes",
           "core/init.mjs#formatInitSummary",
-          "test/pg.test.mjs#init: summary lists generated duplicate exclusions with evidence"
+          "core/init.mjs#formatExclusionEvidence",
+          "test/pg.test.mjs#init: generated file exclusions do not hide a hand-written sibling folder",
+          "test/pg.test.mjs#init: generated exclusion evidence is capped and counts remaining files"
         ],
         "remove": []
       },

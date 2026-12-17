@@ -3,22 +3,16 @@
   "step": 1,
   "goal": "Keep generated-file exclusions precise and summarize evidence compactly",
   "base": "a099cd477674b59c455cb1a6a80f5c630115973e",
-  "head": "a099cd477674b59c455cb1a6a80f5c630115973e",
-  "planHash": "0ec3f5808e3763609bdf4eb8c4789e07efb9b46b",
+  "head": "ceff18fee44c93c34447ee2dd68a64051d6fd3d6",
+  "planHash": "c3ed1b5e84fe2524b60e0a585fdc9c0126631f11",
   "anchors": {
-    "add": [
-      "test/fixtures/init-generated-file/src/lib/tokens.generated.ts",
-      "test/fixtures/init-generated-file/src/lib/util.ts",
-      "test/fixtures/init-migrations-many/src/Migrations/One.Designer.cs",
-      "test/fixtures/init-migrations-many/src/Migrations/Two.Designer.cs",
-      "test/fixtures/init-migrations-many/src/Migrations/Three.Designer.cs",
-      "test/fixtures/init-migrations-many/src/Migrations/Four.Designer.cs",
-      "test/fixtures/init-migrations-many/src/Migrations/Five.Designer.cs"
-    ],
+    "add": [],
     "modify": [
       "core/init.mjs#generatedDupExcludes",
       "core/init.mjs#formatInitSummary",
-      "test/pg.test.mjs#init: summary lists generated duplicate exclusions with evidence"
+      "core/init.mjs#formatExclusionEvidence",
+      "test/pg.test.mjs#init: generated file exclusions do not hide a hand-written sibling folder",
+      "test/pg.test.mjs#init: generated exclusion evidence is capped and counts remaining files"
     ],
     "remove": [],
     "reuse": [
@@ -35,13 +29,13 @@
         {
           "anchor": "core/init.mjs#detectStacks",
           "status": "exact",
-          "line": 154,
+          "line": 153,
           "depth": 1
         },
         {
           "anchor": "core/init.mjs#initProject",
           "status": "exact",
-          "line": 262,
+          "line": 268,
           "depth": 2
         }
       ]
@@ -54,18 +48,43 @@
         {
           "anchor": "core/init.mjs#initProject",
           "status": "exact",
-          "line": 286,
+          "line": 292,
           "depth": 1
         },
         {
           "anchor": "core/init.mjs#initMain",
           "status": "exact",
-          "line": 306,
+          "line": 312,
           "depth": 2
         }
       ]
     },
-    "test/pg.test.mjs#init: summary lists generated duplicate exclusions with evidence": {
+    "core/init.mjs#formatExclusionEvidence": {
+      "count": 2,
+      "prodCount": 2,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "core/init.mjs#formatInitSummary",
+          "status": "exact",
+          "line": 248,
+          "depth": 1
+        },
+        {
+          "anchor": "core/init.mjs#initProject",
+          "status": "exact",
+          "line": 292,
+          "depth": 2
+        }
+      ]
+    },
+    "test/pg.test.mjs#init: generated file exclusions do not hide a hand-written sibling folder": {
+      "count": 0,
+      "prodCount": 0,
+      "testCount": 0,
+      "anchors": []
+    },
+    "test/pg.test.mjs#init: generated exclusion evidence is capped and counts remaining files": {
       "count": 0,
       "prodCount": 0,
       "testCount": 0,
@@ -75,18 +94,7 @@
   "twins": [],
   "flows": [],
   "flowLines": [],
-  "similar": [
-    {
-      "anchor": "test/fixtures/init-generated-file/src/lib/tokens.generated.ts",
-      "similar": "plugins/lang-ts/index.mjs#indexTs",
-      "score": 0.5
-    },
-    {
-      "anchor": "test/fixtures/init-generated-file/src/lib/util.ts",
-      "similar": "plugins/lang-ts/index.mjs#indexTs",
-      "score": 0.5
-    }
-  ],
+  "similar": [],
   "solutions": [],
   "warnings": [],
   "violations": [],
@@ -95,10 +103,10 @@
     "base kept a099cd4 (use --rebase to move it)",
     "modify/remove core/init.mjs#generatedDupExcludes (callers 2: 2 prod, 0 test: core/init.mjs#detectStacks, core/init.mjs#initProject)",
     "modify/remove core/init.mjs#formatInitSummary (callers 2: 2 prod, 0 test: core/init.mjs#initProject, core/init.mjs#initMain)",
-    "modify/remove test/pg.test.mjs#init: summary lists generated duplicate exclusions with evidence (callers 0: 0 prod, 0 test: none)",
-    "similar: plugins/lang-ts/index.mjs#indexTs (name 0.50)",
-    "similar: plugins/lang-ts/index.mjs#indexTs (name 0.50)"
+    "modify/remove core/init.mjs#formatExclusionEvidence (callers 2: 2 prod, 0 test: core/init.mjs#formatInitSummary, core/init.mjs#initProject)",
+    "modify/remove test/pg.test.mjs#init: generated file exclusions do not hide a hand-written sibling folder (callers 0: 0 prod, 0 test: none)",
+    "modify/remove test/pg.test.mjs#init: generated exclusion evidence is capped and counts remaining files (callers 0: 0 prod, 0 test: none)"
   ],
   "exitCode": 0,
-  "time": "2026-12-17T17:13:33.674Z"
+  "time": "2026-12-17T17:21:24.194Z"
 }
