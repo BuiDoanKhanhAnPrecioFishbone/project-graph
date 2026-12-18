@@ -65,7 +65,7 @@ Exit codes: 0 clean, 1 warnings, 3 a broken twin anchor or flow invariant, 2 a t
 The optional user-level hub lives at `PG_HOME` (or `~/.project-graph/`). It registers projects, stores promoted
 solutions, recalls them during `pg plan impact`, and records lightweight command timings in `log.jsonl`. Hub write
 failures are warnings and never change a graph command's exit code; set `"hub": false` in `graph.json` to disable hub
-solution recall for a project.
+solution recall for a project. The first `pg check` registers the project in the hub.
 
 ## License
 

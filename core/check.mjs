@@ -19,6 +19,7 @@ function recordCheck(root, result, options, started) {
   const counts = {
     violations: result.violations?.length ?? 0,
     warnings: result.warnings?.length ?? 0,
+    dismissed: result.dismissed ?? 0,
     surface: result.surface?.length ?? 0,
     notPlanned: (result.planActual ?? []).filter((node) => node.status === 'NOT PLANNED').length,
     plannedNotDone: result.planMissing?.length ?? 0,
@@ -58,6 +59,7 @@ export async function runCheck(options = {}) {
         surface: [], internal: [], counts: { added: 0, modified: 0 },
         planActual: [], planMissing: [], warnings: [], infos: [], violations: [],
         anchorTotal: 0, anchorResolved: 0, exitCode: 2, engine,
+        dismissed: 0,
         error: 'engine gitnexus was removed; use local',
         summary: 'check error: engine gitnexus was removed; use local',
       };
@@ -135,6 +137,7 @@ export async function runCheck(options = {}) {
         anchorTotal: 0,
         anchorResolved: 0,
         exitCode: 3,
+        dismissed: 0,
       };
       result.summary = 'base is HEAD: nothing to check';
       if (options.writeOutput !== false) {
@@ -163,9 +166,11 @@ export async function runCheck(options = {}) {
       : [];
     const reuse = [...new Set(selectedSteps.flatMap((item) => item.reuse ?? []))];
     let duplicateItems = [];
+    let dismissed = 0;
     if (changed.some((symbol) => (symbol.kind === 'Function' || symbol.kind === 'Method') && symbol.change === 'added') &&
       typeof adapter.allSymbols === 'function') {
       duplicateItems = findDuplicates(changed, await adapter.allSymbols({ duplicate: true }), config, twins, { reuse });
+      dismissed = duplicateItems.dismissed ?? 0;
       if (engine === 'local' && adapter.indexStats) indexSummary = adapter.indexStats;
     }
     const graph = options.graph ?? (changed.some((node) => node.change === 'modified') && typeof adapter.projectGraph === 'function'
@@ -275,6 +280,7 @@ export async function runCheck(options = {}) {
       durationSeconds: Math.round((Date.now() - started) / 100) / 10,
       anchorTotal,
       anchorResolved,
+      dismissed,
       exitCode,
     };
     result.summary = renderSummary(result);
@@ -302,6 +308,7 @@ export async function runCheck(options = {}) {
       anchorTotal: 0,
       anchorResolved: 0,
       exitCode: 2,
+      dismissed: 0,
       engine: options.engine ?? 'local',
       error: error instanceof Error ? error.message : String(error),
       summary: `check error: ${error instanceof Error ? error.message : String(error)}`,

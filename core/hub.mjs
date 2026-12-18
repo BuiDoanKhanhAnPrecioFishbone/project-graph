@@ -11,8 +11,11 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { detectStacks } from './init.mjs';
 
 export const DEFAULT_LOG_ROTATE_BYTES = 5 * 1024 * 1024;
+const STACK_REFRESH_MS = 86_400_000;
 
 function readJson(path, fallback) {
   if (!existsSync(path)) return fallback;
@@ -64,18 +67,31 @@ export function projectIdFor(root, projects = null) {
 }
 
 function stackIds(stacks = []) {
-  return [...new Set(stacks.map((stack) => typeof stack === 'string' ? stack : stack.id)
+  return [...new Set((stacks ?? []).map((stack) => typeof stack === 'string' ? stack : stack.id)
     .map((stack) => String(stack ?? '').trim()).filter(Boolean))];
 }
 
-export function registerProject({ root = process.cwd(), id = null, stacks = [] } = {}) {
+function stacksFor(root, stacks) {
+  const provided = stackIds(stacks ?? []);
+  return provided.length ? provided : stackIds(detectStacks(root).stacks);
+}
+
+function stacksAreStale(project, now = Date.now()) {
+  if (!project.stacks?.length) return true;
+  const lastSeen = Date.parse(project.lastSeenAt ?? '');
+  return !Number.isFinite(lastSeen) || now - lastSeen >= STACK_REFRESH_MS;
+}
+
+export function registerProject({ root = process.cwd(), id = null, stacks = null } = {}) {
   const home = hubRoot();
   const resolvedRoot = resolve(root);
   const projects = readProjects(home);
   const existing = projects.find((project) => resolve(project.root) === resolvedRoot);
   const now = new Date().toISOString();
   if (existing) {
-    if (stackIds(stacks).length) existing.stacks = stackIds(stacks);
+    if (stackIds(stacks).length || stacksAreStale(existing)) {
+      existing.stacks = stacksFor(resolvedRoot, stacks);
+    }
     atomicWrite(projectsPath(home), { projects });
     return existing;
   }
@@ -87,7 +103,7 @@ export function registerProject({ root = process.cwd(), id = null, stacks = [] }
   const project = {
     id: candidate,
     root: resolvedRoot,
-    stacks: stackIds(stacks),
+    stacks: stacksFor(resolvedRoot, stacks),
     registeredAt: now,
     lastSeenAt: now,
   };
@@ -103,10 +119,13 @@ function touchProject(home, root, id, stacks = []) {
     registerProject({ root, id, stacks });
     return;
   }
+  const now = Date.now();
   const lastSeen = Date.parse(existing.lastSeenAt ?? '');
-  if (Number.isFinite(lastSeen) && Date.now() - lastSeen < 60_000) return;
+  const refreshStacks = !stackIds(stacks).length && stacksAreStale(existing, now);
+  if (Number.isFinite(lastSeen) && now - lastSeen < 60_000 && !refreshStacks) return;
   existing.lastSeenAt = new Date().toISOString();
   if (stackIds(stacks).length) existing.stacks = stackIds(stacks);
+  else if (refreshStacks) existing.stacks = stacksFor(resolvedRoot, stacks);
   atomicWrite(projectsPath(home), { projects });
 }
 
@@ -156,6 +175,27 @@ export function readHubSolutions(home = hubRoot()) {
   });
 }
 
+function normalizedSolutionPart(value) {
+  return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function solutionHash(solution) {
+  const normalized = ['title', 'problem', 'approach']
+    .map((field) => normalizedSolutionPart(solution?.[field]))
+    .join('\n');
+  return createHash('sha256').update(normalized, 'utf8').digest('hex');
+}
+
+export function sameSolution(left, right) {
+  if (left.id !== right.id) return false;
+  if (left.source && left.source === right.source) return true;
+  const leftHash = solutionHash(left);
+  const rightHash = solutionHash(right);
+  if (leftHash === rightHash) return true;
+  return (left._hub && left.origin?.hash === rightHash) ||
+    (right._hub && right.origin?.hash === leftHash);
+}
+
 export function promoteSolution({ root = process.cwd(), id, as = null } = {}) {
   if (!id) throw new Error('hub promote requires a solution id');
   const sourcePath = join(resolve(root), '.graph', 'solutions', `${id}.json`);
@@ -175,6 +215,11 @@ export function promoteSolution({ root = process.cwd(), id, as = null } = {}) {
     id: targetId,
     source: project.id,
     evidence: [...new Set(evidence)],
+    origin: {
+      project: project.id,
+      id: local.id,
+      hash: solutionHash(local),
+    },
   };
   atomicWrite(solutionsPath(home, targetId), solution);
   return solution;
@@ -234,6 +279,11 @@ export function stats({ project = null, since = '30d', home = hubRoot(), now = D
   const times = changedChecks.map((entry) => Number(entry.ms)).filter(Number.isFinite).sort((a, b) => a - b);
   const warnings = checks.map((entry) => entry.counts?.warnings).filter(Number.isFinite);
   const dismissed = checks.map((entry) => entry.counts?.dismissed).filter(Number.isFinite);
+  const statLines = logs.filter((entry) => entry.cmd === 'check' || entry.cmd === 'capture');
+  const warningsTotal = statLines.reduce((sum, entry) =>
+    sum + (Number.isFinite(entry.counts?.warnings) ? entry.counts.warnings : 0), 0);
+  const dismissedTotal = statLines.reduce((sum, entry) =>
+    sum + (Number.isFinite(entry.counts?.dismissed) ? entry.counts.dismissed : 0), 0);
   const steps = logs.filter((entry) => entry.cmd === 'capture');
   const cleanSteps = steps.filter((entry) => Number.isFinite(entry.counts?.notPlanned) &&
     Number.isFinite(entry.counts?.plannedNotDone));
@@ -245,8 +295,11 @@ export function stats({ project = null, since = '30d', home = hubRoot(), now = D
     p90Ms: percentile(times, 0.9),
     warnings: warnings.length === checks.length ? warnings.reduce((sum, value) => sum + value, 0) : null,
     dismissed: dismissed.length === checks.length ? dismissed.reduce((sum, value) => sum + value, 0) : null,
-    cleanSteps: cleanSteps.length === steps.length ? cleanCount : null,
-    totalSteps: cleanSteps.length === steps.length ? steps.length : null,
+    warningsTotal: statLines.length ? warningsTotal : null,
+    dismissedTotal: statLines.length ? dismissedTotal : null,
+    dismissalRate: statLines.length ? dismissedTotal / (warningsTotal + dismissedTotal || 1) : null,
+    cleanSteps: steps.length && cleanSteps.length === steps.length ? cleanCount : null,
+    totalSteps: steps.length && cleanSteps.length === steps.length ? steps.length : null,
     checkCount: checks.length,
     projectCounts,
   };
@@ -288,7 +341,7 @@ export function hubMain(argv = process.argv.slice(2)) {
   if (action === 'stats') {
     const result = stats({ project: option('--project'), since: option('--since', '30d') });
     process.stdout.write(`check time with a change: median ${formatStat(result.medianMs, ' ms')} · p90 ${formatStat(result.p90Ms, ' ms')}\n`);
-    process.stdout.write(`warnings dismissed: ${result.dismissed == null ? 'n/a' : `${result.dismissed}/${formatStat(result.warnings)}`}\n`);
+    process.stdout.write(`warnings dismissed: ${result.dismissalRate == null ? 'n/a' : `${result.dismissedTotal}/${result.warningsTotal + result.dismissedTotal}`}\n`);
     process.stdout.write(`steps clean: ${result.cleanSteps == null ? 'n/a' : `${result.cleanSteps}/${result.totalSteps}`}\n`);
     process.stdout.write(`check count: ${result.checkCount ? [...result.projectCounts].map(([id, count]) => `${id}=${count}`).join(', ') : 'n/a'}\n`);
     return 0;

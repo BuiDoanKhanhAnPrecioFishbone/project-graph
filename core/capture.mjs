@@ -88,6 +88,9 @@ export async function captureStep(root, id, stepNumber, base, forceReason, solut
     counts: {
       violations: result.violations?.length ?? 0,
       warnings: result.warnings?.length ?? 0,
+      dismissed: forceReason
+        ? (result.warnings?.length ?? 0) + (result.violations?.length ?? 0)
+        : 0,
       surface: result.surface?.length ?? 0,
       notPlanned: (result.planActual ?? []).filter((node) => node.status === 'NOT PLANNED').length,
       plannedNotDone: result.planMissing?.length ?? 0,

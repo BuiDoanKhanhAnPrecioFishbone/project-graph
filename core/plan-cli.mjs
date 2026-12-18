@@ -11,7 +11,7 @@ import { detectStacks } from './init.mjs';
 import { buildProjectGraph } from './graph.mjs';
 import { callersTree } from './callers.mjs';
 import { runPlugins } from './plugins.mjs';
-import { projectIdFor, readHubSolutions, appendHubLog } from './hub.mjs';
+import { projectIdFor, readHubSolutions, appendHubLog, sameSolution } from './hub.mjs';
 import {
   jaccard, planAnchors, planHash, planStep, readPlan, selectedPlanSteps,
 } from './plan.mjs';
@@ -108,15 +108,12 @@ function readSolutions(root, config) {
   }
   if (config.hub !== false) {
     for (const solution of readHubSolutions()) {
-      solutions.push({ ...solution, _own: false, _sourceDir: null, _source: solution.source ?? 'hub' });
+      solutions.push({ ...solution, _own: false, _hub: true, _sourceDir: null, _source: solution.source ?? 'hub' });
     }
   }
   const unique = [];
-  const keys = new Set();
   for (const solution of solutions) {
-    const key = `${solution.source ?? solution._source ?? 'unknown'}:${solution.id}`;
-    if (keys.has(key)) continue;
-    keys.add(key);
+    if (unique.some((existing) => sameSolution(existing, solution))) continue;
     unique.push(solution);
   }
   return { solutions: unique, warnings };
@@ -154,7 +151,7 @@ function matchSolutions(root, config, plan, step, anchors, plannedSet, stepPathL
       ...anchorMatches.map((anchor) => `anchor:${anchor}`),
     ];
     const score = keywordMatches.length * 10 + stackMatches.length * 5 + anchorMatches.length * 20;
-    const { _own, _sourceDir, _source, ...record } = solution;
+    const { _own, _hub, _sourceDir, _source, ...record } = solution;
     matches.push({
       ...record,
       approach: record.approach ?? '',

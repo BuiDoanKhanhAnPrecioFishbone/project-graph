@@ -73,6 +73,7 @@ export function findDuplicates(changed, all, config = {}, twins = { groups: [], 
   const dup = { ...DEFAULTS, ...(config.dup ?? {}) };
   const excluded = [...(config.exclude ?? []), ...(dup.exclude ?? [])];
   const candidates = [];
+  let dismissed = 0;
   const existing = all.filter((symbol) => eligible(symbol, config, excluded));
   const tokenSets = new Map(existing.map((symbol) => [symbol, {
     body: new Set(tokensOf(symbol.bodyTokens)),
@@ -88,7 +89,6 @@ export function findDuplicates(changed, all, config = {}, twins = { groups: [], 
     for (const other of existing) {
       if (currentAnchor === anchor(other)) continue;
       if (current.filePath === other.filePath && current.name === other.name) continue;
-      if (isDistinct(current, other, twins)) continue;
       const otherTokens = tokenSets.get(other);
       const body = jaccard(currentTokens.body, otherTokens.body);
       const shape = jaccard(currentTokens.shape, otherTokens.shape);
@@ -99,6 +99,10 @@ export function findDuplicates(changed, all, config = {}, twins = { groups: [], 
         body, shape, name: sameName, shapeOnly: !rawPass && shapePass,
       };
       if (!match) continue;
+      if (isDistinct(current, other, twins)) {
+        dismissed++;
+        continue;
+      }
       const group = twinGroup(anchor(other), twins);
       const currentGroup = twinGroup(currentAnchor, twins);
       if (areTwinAnchors(currentAnchor, anchor(other), twins)) continue;
@@ -128,7 +132,9 @@ export function findDuplicates(changed, all, config = {}, twins = { groups: [], 
     if (!byNew.has(item.newAnchor)) byNew.set(item.newAnchor, []);
     byNew.get(item.newAnchor).push(item);
   }
-  return [...byNew.values()].flatMap((items) => items.sort((a, b) => b.body - a.body).slice(0, 3));
+  const result = [...byNew.values()].flatMap((items) => items.sort((a, b) => b.body - a.body).slice(0, 3));
+  result.dismissed = dismissed;
+  return result;
 }
 
 export function auditDuplicates(all, config = {}, twins = { groups: [], distinct: [] }, minBody = 0, includeTwins = false) {

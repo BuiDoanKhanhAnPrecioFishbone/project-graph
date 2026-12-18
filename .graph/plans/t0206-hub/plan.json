@@ -14,7 +14,9 @@
           "core/hub.mjs#promoteSolution",
           "core/hub.mjs#forgetProject",
           "core/hub.mjs#stats",
-          "core/hub.mjs#hubMain"
+          "core/hub.mjs#hubMain",
+          "core/hub.mjs#solutionHash",
+          "core/hub.mjs#sameSolution"
         ],
         "modify": [
           "bin/pg.mjs#usage",
@@ -24,7 +26,8 @@
           "core/plan-cli.mjs#impact",
           "core/check.mjs#runCheck",
           "core/capture.mjs#captureStep",
-          "core/probe.mjs#runOne"
+          "core/probe.mjs#runOne",
+          "core/dups.mjs#findDuplicates"
         ],
         "remove": []
       },

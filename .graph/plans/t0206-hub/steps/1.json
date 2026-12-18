@@ -1,16 +1,16 @@
 {
   "id": "t0206-hub",
   "step": 1,
-  "time": "2026-12-18T06:26:01.902Z",
+  "time": "2026-12-18T06:47:17.999Z",
   "base": "a8ee29279b683bc561d5242ac460c09b9969b489",
-  "head": "677d3cb1dd5e424bd55df48ee29aeabf56380f7b",
+  "head": "52c13142d885c0861e5862fe406f0e35d674c68a",
   "baseSha": "a8ee29279b683bc561d5242ac460c09b9969b489",
-  "headSha": "677d3cb1dd5e424bd55df48ee29aeabf56380f7b",
+  "headSha": "52c13142d885c0861e5862fe406f0e35d674c68a",
   "dirty": true,
   "dirtyTree": true,
   "checkExitCode": 1,
   "checkExit": 1,
-  "checkSeconds": 0.7,
+  "checkSeconds": 0.5,
   "planned": [
     {
       "anchor": "bin/pg.mjs#usage",
@@ -37,7 +37,7 @@
       "kind": "Function",
       "filePath": "core/capture.mjs",
       "startLine": 30,
-      "endLine": 113,
+      "endLine": 116,
       "change": "modified",
       "status": "planned",
       "plannedAnchor": "core/capture.mjs#captureStep"
@@ -46,18 +46,28 @@
       "anchor": "core/check.mjs#runCheck",
       "kind": "Function",
       "filePath": "core/check.mjs",
-      "startLine": 42,
-      "endLine": 311,
+      "startLine": 43,
+      "endLine": 318,
       "change": "modified",
       "status": "planned",
       "plannedAnchor": "core/check.mjs#runCheck"
     },
     {
+      "anchor": "core/dups.mjs#findDuplicates",
+      "kind": "Function",
+      "filePath": "core/dups.mjs",
+      "startLine": 72,
+      "endLine": 138,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/dups.mjs#findDuplicates"
+    },
+    {
       "anchor": "core/hub.mjs#hubRoot",
       "kind": "Function",
       "filePath": "core/hub.mjs",
-      "startLine": 33,
-      "endLine": 35,
+      "startLine": 36,
+      "endLine": 38,
       "change": "added",
       "status": "planned",
       "plannedAnchor": "core/hub.mjs#hubRoot"
@@ -66,8 +76,8 @@
       "anchor": "core/hub.mjs#projectIdFor",
       "kind": "Function",
       "filePath": "core/hub.mjs",
-      "startLine": 60,
-      "endLine": 64,
+      "startLine": 63,
+      "endLine": 67,
       "change": "added",
       "status": "planned",
       "plannedAnchor": "core/hub.mjs#projectIdFor"
@@ -76,8 +86,8 @@
       "anchor": "core/hub.mjs#registerProject",
       "kind": "Function",
       "filePath": "core/hub.mjs",
-      "startLine": 71,
-      "endLine": 96,
+      "startLine": 85,
+      "endLine": 112,
       "change": "added",
       "status": "planned",
       "plannedAnchor": "core/hub.mjs#registerProject"
@@ -86,8 +96,8 @@
       "anchor": "core/hub.mjs#appendHubLog",
       "kind": "Function",
       "filePath": "core/hub.mjs",
-      "startLine": 122,
-      "endLine": 145,
+      "startLine": 141,
+      "endLine": 164,
       "change": "added",
       "status": "planned",
       "plannedAnchor": "core/hub.mjs#appendHubLog"
@@ -96,18 +106,38 @@
       "anchor": "core/hub.mjs#readHubSolutions",
       "kind": "Function",
       "filePath": "core/hub.mjs",
-      "startLine": 147,
-      "endLine": 157,
+      "startLine": 166,
+      "endLine": 176,
       "change": "added",
       "status": "planned",
       "plannedAnchor": "core/hub.mjs#readHubSolutions"
     },
     {
+      "anchor": "core/hub.mjs#solutionHash",
+      "kind": "Function",
+      "filePath": "core/hub.mjs",
+      "startLine": 182,
+      "endLine": 187,
+      "change": "added",
+      "status": "planned",
+      "plannedAnchor": "core/hub.mjs#solutionHash"
+    },
+    {
+      "anchor": "core/hub.mjs#sameSolution",
+      "kind": "Function",
+      "filePath": "core/hub.mjs",
+      "startLine": 189,
+      "endLine": 197,
+      "change": "added",
+      "status": "planned",
+      "plannedAnchor": "core/hub.mjs#sameSolution"
+    },
+    {
       "anchor": "core/hub.mjs#promoteSolution",
       "kind": "Function",
       "filePath": "core/hub.mjs",
-      "startLine": 159,
-      "endLine": 181,
+      "startLine": 199,
+      "endLine": 226,
       "change": "added",
       "status": "planned",
       "plannedAnchor": "core/hub.mjs#promoteSolution"
@@ -116,8 +146,8 @@
       "anchor": "core/hub.mjs#forgetProject",
       "kind": "Function",
       "filePath": "core/hub.mjs",
-      "startLine": 183,
-      "endLine": 188,
+      "startLine": 228,
+      "endLine": 233,
       "change": "added",
       "status": "planned",
       "plannedAnchor": "core/hub.mjs#forgetProject"
@@ -126,8 +156,8 @@
       "anchor": "core/hub.mjs#stats",
       "kind": "Function",
       "filePath": "core/hub.mjs",
-      "startLine": 228,
-      "endLine": 253,
+      "startLine": 273,
+      "endLine": 306,
       "change": "added",
       "status": "planned",
       "plannedAnchor": "core/hub.mjs#stats"
@@ -136,8 +166,8 @@
       "anchor": "core/hub.mjs#hubMain",
       "kind": "Function",
       "filePath": "core/hub.mjs",
-      "startLine": 259,
-      "endLine": 297,
+      "startLine": 312,
+      "endLine": 350,
       "change": "added",
       "status": "planned",
       "plannedAnchor": "core/hub.mjs#hubMain"
@@ -166,8 +196,8 @@
       "anchor": "core/plan-cli.mjs#impact",
       "kind": "Function",
       "filePath": "core/plan-cli.mjs",
-      "startLine": 209,
-      "endLine": 349,
+      "startLine": 206,
+      "endLine": 346,
       "change": "modified",
       "status": "planned",
       "plannedAnchor": "core/plan-cli.mjs#impact"
@@ -197,6 +227,9 @@
       "anchor": "core/check.mjs#runCheck"
     },
     {
+      "anchor": "core/dups.mjs#findDuplicates"
+    },
+    {
       "anchor": "core/hub.mjs#hubRoot"
     },
     {
@@ -210,6 +243,12 @@
     },
     {
       "anchor": "core/hub.mjs#readHubSolutions"
+    },
+    {
+      "anchor": "core/hub.mjs#solutionHash"
+    },
+    {
+      "anchor": "core/hub.mjs#sameSolution"
     },
     {
       "anchor": "core/hub.mjs#promoteSolution"
@@ -260,10 +299,19 @@
       "anchor": "core/hub.mjs#stackIds"
     },
     {
+      "anchor": "core/hub.mjs#stacksFor"
+    },
+    {
+      "anchor": "core/hub.mjs#stacksAreStale"
+    },
+    {
       "anchor": "core/hub.mjs#touchProject"
     },
     {
       "anchor": "core/hub.mjs#rotateLog"
+    },
+    {
+      "anchor": "core/hub.mjs#normalizedSolutionPart"
     },
     {
       "anchor": "core/hub.mjs#formatProject"
@@ -293,6 +341,9 @@
       "anchor": "core/plan-cli.mjs#readSolutions"
     },
     {
+      "anchor": "core/plan-cli.mjs#matchSolutions"
+    },
+    {
       "anchor": "core/probe.mjs#runOne"
     },
     {
@@ -317,10 +368,25 @@
       "anchor": "test/pg.test.mjs#hub log rotation: injectable limit keeps one rotated file"
     },
     {
+      "anchor": "test/pg.test.mjs#hub: register and a stale check store detected stacks"
+    },
+    {
+      "anchor": "test/pg.test.mjs#hub: source and promoted copies with different sources are recalled once"
+    },
+    {
+      "anchor": "test/pg.test.mjs#hub: check and forced capture write dismissed counts and stats ratio"
+    },
+    {
+      "anchor": "test/pg.test.mjs#hub stats: empty logs have no clean-step denominator"
+    },
+    {
       "anchor": "test/pg.test.mjs#withHub"
     },
     {
       "anchor": "test/pg.test.mjs#at"
+    },
+    {
+      "anchor": "test/pg.test.mjs#body"
     }
   ],
   "plannedAnchors": [
@@ -333,6 +399,8 @@
     "core/hub.mjs#forgetProject",
     "core/hub.mjs#stats",
     "core/hub.mjs#hubMain",
+    "core/hub.mjs#solutionHash",
+    "core/hub.mjs#sameSolution",
     "bin/pg.mjs#usage",
     "bin/pg.mjs#main",
     "core/init.mjs#initProject",
@@ -340,18 +408,22 @@
     "core/plan-cli.mjs#impact",
     "core/check.mjs#runCheck",
     "core/capture.mjs#captureStep",
-    "core/probe.mjs#runOne"
+    "core/probe.mjs#runOne",
+    "core/dups.mjs#findDuplicates"
   ],
   "actualAnchors": [
     "bin/pg.mjs#usage",
     "bin/pg.mjs#main",
     "core/capture.mjs#captureStep",
     "core/check.mjs#runCheck",
+    "core/dups.mjs#findDuplicates",
     "core/hub.mjs#hubRoot",
     "core/hub.mjs#projectIdFor",
     "core/hub.mjs#registerProject",
     "core/hub.mjs#appendHubLog",
     "core/hub.mjs#readHubSolutions",
+    "core/hub.mjs#solutionHash",
+    "core/hub.mjs#sameSolution",
     "core/hub.mjs#promoteSolution",
     "core/hub.mjs#forgetProject",
     "core/hub.mjs#stats",
@@ -368,8 +440,11 @@
     "core/hub.mjs#readProjects",
     "core/hub.mjs#readGraphProject",
     "core/hub.mjs#stackIds",
+    "core/hub.mjs#stacksFor",
+    "core/hub.mjs#stacksAreStale",
     "core/hub.mjs#touchProject",
     "core/hub.mjs#rotateLog",
+    "core/hub.mjs#normalizedSolutionPart",
     "core/hub.mjs#formatProject",
     "core/hub.mjs#formatSolution",
     "core/hub.mjs#percentile",
@@ -379,6 +454,7 @@
     "core/hub.mjs#formatStat",
     "core/hub.mjs#option",
     "core/plan-cli.mjs#readSolutions",
+    "core/plan-cli.mjs#matchSolutions",
     "core/probe.mjs#runOne",
     "test/pg.test.mjs#hub: init registers once and suffixes a same-name root",
     "test/pg.test.mjs#hub: promoted solution is recalled with its source and hub false disables recall",
@@ -387,8 +463,13 @@
     "test/pg.test.mjs#hub: check logs exit and duration, and an unwritable hub does not change exit",
     "test/pg.test.mjs#hub stats: computes median, p90 and reports missing fields as n/a",
     "test/pg.test.mjs#hub log rotation: injectable limit keeps one rotated file",
+    "test/pg.test.mjs#hub: register and a stale check store detected stacks",
+    "test/pg.test.mjs#hub: source and promoted copies with different sources are recalled once",
+    "test/pg.test.mjs#hub: check and forced capture write dismissed counts and stats ratio",
+    "test/pg.test.mjs#hub stats: empty logs have no clean-step denominator",
     "test/pg.test.mjs#withHub",
-    "test/pg.test.mjs#at"
+    "test/pg.test.mjs#at",
+    "test/pg.test.mjs#body"
   ],
   "plannedNotDone": [],
   "warnings": [
@@ -425,6 +506,8 @@
         "core/hub.mjs#forgetProject",
         "core/hub.mjs#stats",
         "core/hub.mjs#hubMain",
+        "core/hub.mjs#solutionHash",
+        "core/hub.mjs#sameSolution",
         "bin/pg.mjs#usage",
         "bin/pg.mjs#main",
         "core/init.mjs#initProject",
@@ -432,7 +515,8 @@
         "core/plan-cli.mjs#impact",
         "core/check.mjs#runCheck",
         "core/capture.mjs#captureStep",
-        "core/probe.mjs#runOne"
+        "core/probe.mjs#runOne",
+        "core/dups.mjs#findDuplicates"
       ],
       "missed": [],
       "extra": [
@@ -445,8 +529,11 @@
         "core/hub.mjs#readProjects",
         "core/hub.mjs#readGraphProject",
         "core/hub.mjs#stackIds",
+        "core/hub.mjs#stacksFor",
+        "core/hub.mjs#stacksAreStale",
         "core/hub.mjs#touchProject",
         "core/hub.mjs#rotateLog",
+        "core/hub.mjs#normalizedSolutionPart",
         "core/hub.mjs#formatProject",
         "core/hub.mjs#formatSolution",
         "core/hub.mjs#percentile",
@@ -456,6 +543,7 @@
         "core/hub.mjs#formatStat",
         "core/hub.mjs#option",
         "core/plan-cli.mjs#readSolutions",
+        "core/plan-cli.mjs#matchSolutions",
         "test/pg.test.mjs#hub: init registers once and suffixes a same-name root",
         "test/pg.test.mjs#hub: promoted solution is recalled with its source and hub false disables recall",
         "test/pg.test.mjs#hub: own solution wins over an identical hub source and is not duplicated",
@@ -463,12 +551,17 @@
         "test/pg.test.mjs#hub: check logs exit and duration, and an unwritable hub does not change exit",
         "test/pg.test.mjs#hub stats: computes median, p90 and reports missing fields as n/a",
         "test/pg.test.mjs#hub log rotation: injectable limit keeps one rotated file",
+        "test/pg.test.mjs#hub: register and a stale check store detected stacks",
+        "test/pg.test.mjs#hub: source and promoted copies with different sources are recalled once",
+        "test/pg.test.mjs#hub: check and forced capture write dismissed counts and stats ratio",
+        "test/pg.test.mjs#hub stats: empty logs have no clean-step denominator",
         "test/pg.test.mjs#withHub",
-        "test/pg.test.mjs#at"
+        "test/pg.test.mjs#at",
+        "test/pg.test.mjs#body"
       ]
     }
   },
-  "force": "task implementation checkpoint",
+  "force": "correction 1: hub dedup, stacks, dismissed stats",
   "planChanged": false,
   "anchorDifference": null
 }

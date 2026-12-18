@@ -3174,6 +3174,121 @@ test('hub log rotation: injectable limit keeps one rotated file', async () => {
   });
 });
 
+test('hub: register and a stale check store detected stacks', async () => {
+  await withHub(async (home) => {
+    const root = await mkdtemp(join(tmpdir(), 'graph-hub-stacks-'));
+    try {
+      await writeFile(join(root, 'package.json'), JSON.stringify({
+        dependencies: { react: '^19.0.0', next: '^15.0.0' },
+      }));
+      await writeFile(join(root, 'App.csproj'), '<Project></Project>');
+      const project = registerProject({ root });
+      assert.deepEqual(project.stacks.sort(), ['.NET', 'next', 'react']);
+      const projectsPath = join(home, 'projects.json');
+      const record = JSON.parse(await readFile(projectsPath, 'utf8'));
+      record.projects[0].stacks = ['stale'];
+      record.projects[0].lastSeenAt = '2020-01-01T00:00:00.000Z';
+      await writeFile(projectsPath, JSON.stringify(record));
+      appendHubLog({ project: project.id, cmd: 'check', exit: 0, counts: {} }, { root });
+      const refreshed = JSON.parse(await readFile(projectsPath, 'utf8')).projects[0];
+      assert.deepEqual(refreshed.stacks.sort(), ['.NET', 'next', 'react']);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+test('hub: source and promoted copies with different sources are recalled once', async () => {
+  await withHub(async () => {
+    const sourceCopy = await mkdtemp(join(tmpdir(), 'graph-hub-source-copy-'));
+    const promotedSource = await mkdtemp(join(tmpdir(), 'graph-hub-promoted-source-'));
+    const f = await graphFixture();
+    try {
+      await mkdir(join(sourceCopy, '.graph', 'solutions'), { recursive: true });
+      await writeFile(join(sourceCopy, '.graph', 'solutions', 'evidence-flow-drift.json'), JSON.stringify({
+        id: 'evidence-flow-drift', title: 'Regenerate and compare', problem: 'flow drift',
+        approach: 'regenerate and compare', keywords: ['flow'], stacks: [], anchors: [],
+        evidence: [], status: 'proven', source: 'pilot',
+      }));
+      await mkdir(join(promotedSource, '.graph', 'solutions'), { recursive: true });
+      await writeFile(join(promotedSource, '.graph', 'graph.json'), JSON.stringify({ project: 'hub-source' }));
+      await writeFile(join(promotedSource, '.graph', 'solutions', 'evidence-flow-drift.json'), JSON.stringify({
+        id: 'evidence-flow-drift', title: 'Regenerate and compare', problem: 'flow drift',
+        approach: 'regenerate and compare', keywords: ['flow'], stacks: [], anchors: [],
+        evidence: [], status: 'proven',
+      }));
+      promoteSolution({ root: promotedSource, id: 'evidence-flow-drift' });
+      await writeFile(join(f.root, '.graph', 'graph.json'), JSON.stringify({
+        engine: 'local', codeExtensions: ['.ts'], exclude: ['.graph/**'], testGlobs: [], pageGlobs: [],
+        solutionSources: [join(sourceCopy, '.graph', 'solutions')],
+      }));
+      await planFixture(f, { delta: { add: [], modify: [], remove: [] } });
+      await writeFile(join(f.root, '.graph', 'plans', 'p', 'plan.json'), JSON.stringify({
+        id: 'p', goal: 'flow', steps: [{ n: 1, delta: { add: [], modify: [], remove: [] } }],
+      }));
+      await planMain(['impact', 'p', '--root', f.root]);
+      const solutions = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8')).solutions;
+      assert.equal(solutions.length, 1);
+      assert.equal(solutions[0].source, 'pilot');
+    } finally {
+      await closeFixture(f);
+      await rm(sourceCopy, { recursive: true, force: true });
+      await rm(promotedSource, { recursive: true, force: true });
+    }
+  });
+});
+
+test('hub: check and forced capture write dismissed counts and stats ratio', async () => {
+  await withHub(async (home) => {
+    const body = (name) => [
+      `export function ${name}(input) {`,
+      '  const first = input;',
+      '  const second = first;',
+      '  const third = second;',
+      '  return third;',
+      '}',
+      '',
+    ].join('\n');
+    const f = await graphFixture({
+      extraFiles: { 'old.ts': body('oldThing') },
+      twins: { groups: [], distinct: [['new.ts#newThing', 'old.ts#oldThing']] },
+    });
+    try {
+      await writeFile(join(f.root, 'new.ts'), body('newThing'));
+      const check = await runCheck({ root: f.root, base: 'HEAD', noIndex: true });
+      assert.equal(check.dismissed, 1);
+      const checkLines = (await readFile(join(home, 'log.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+      const checkLog = checkLines.find((entry) => entry.cmd === 'check');
+      assert.equal(checkLog.counts.dismissed, 1);
+      await writeFile(join(f.root, '.graph', 'twins.json'), JSON.stringify({
+        groups: [{ id: 'force', members: ['missing.ts#missing'] }],
+        distinct: [],
+      }));
+      await planFixture(f, { delta: { add: [], modify: [], remove: [] } });
+      await captureStep(f.root, 'p', 1, 'HEAD', 'forced correction', null);
+      const logs = (await readFile(join(home, 'log.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+      const captureLog = logs.find((entry) => entry.cmd === 'capture');
+      assert.ok(captureLog.counts.dismissed > 0);
+      const result = hubStats({ home, since: '30d', now: Date.now() });
+      const lines = logs.filter((entry) => entry.cmd === 'check' || entry.cmd === 'capture');
+      const totalDismissed = lines.reduce((sum, entry) => sum + (entry.counts.dismissed ?? 0), 0);
+      const totalWarnings = lines.reduce((sum, entry) => sum + (entry.counts.warnings ?? 0), 0);
+      assert.equal(result.dismissedTotal, totalDismissed);
+      assert.equal(result.dismissalRate, totalDismissed / (totalWarnings + totalDismissed));
+    } finally {
+      await closeFixture(f);
+    }
+  });
+});
+
+test('hub stats: empty logs have no clean-step denominator', async () => {
+  await withHub(async (home) => {
+    const result = hubStats({ home, since: '30d', now: Date.now() });
+    assert.equal(result.cleanSteps, null);
+    assert.equal(result.totalSteps, null);
+  });
+});
+
 test('view: a route item shows its handler code; the handler is not listed twice', () => {
   const parsed = parseViewPatch([
     'diff --git a/api.cs b/api.cs',
