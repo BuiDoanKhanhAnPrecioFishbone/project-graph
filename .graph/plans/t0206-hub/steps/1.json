@@ -1,0 +1,474 @@
+{
+  "id": "t0206-hub",
+  "step": 1,
+  "time": "2026-12-18T06:26:01.902Z",
+  "base": "a8ee29279b683bc561d5242ac460c09b9969b489",
+  "head": "677d3cb1dd5e424bd55df48ee29aeabf56380f7b",
+  "baseSha": "a8ee29279b683bc561d5242ac460c09b9969b489",
+  "headSha": "677d3cb1dd5e424bd55df48ee29aeabf56380f7b",
+  "dirty": true,
+  "dirtyTree": true,
+  "checkExitCode": 1,
+  "checkExit": 1,
+  "checkSeconds": 0.7,
+  "planned": [
+    {
+      "anchor": "bin/pg.mjs#usage",
+      "kind": "Function",
+      "filePath": "bin/pg.mjs",
+      "startLine": 18,
+      "endLine": 30,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "bin/pg.mjs#usage"
+    },
+    {
+      "anchor": "bin/pg.mjs#main",
+      "kind": "Function",
+      "filePath": "bin/pg.mjs",
+      "startLine": 32,
+      "endLine": 57,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "bin/pg.mjs#main"
+    },
+    {
+      "anchor": "core/capture.mjs#captureStep",
+      "kind": "Function",
+      "filePath": "core/capture.mjs",
+      "startLine": 30,
+      "endLine": 113,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/capture.mjs#captureStep"
+    },
+    {
+      "anchor": "core/check.mjs#runCheck",
+      "kind": "Function",
+      "filePath": "core/check.mjs",
+      "startLine": 42,
+      "endLine": 311,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/check.mjs#runCheck"
+    },
+    {
+      "anchor": "core/hub.mjs#hubRoot",
+      "kind": "Function",
+      "filePath": "core/hub.mjs",
+      "startLine": 33,
+      "endLine": 35,
+      "change": "added",
+      "status": "planned",
+      "plannedAnchor": "core/hub.mjs#hubRoot"
+    },
+    {
+      "anchor": "core/hub.mjs#projectIdFor",
+      "kind": "Function",
+      "filePath": "core/hub.mjs",
+      "startLine": 60,
+      "endLine": 64,
+      "change": "added",
+      "status": "planned",
+      "plannedAnchor": "core/hub.mjs#projectIdFor"
+    },
+    {
+      "anchor": "core/hub.mjs#registerProject",
+      "kind": "Function",
+      "filePath": "core/hub.mjs",
+      "startLine": 71,
+      "endLine": 96,
+      "change": "added",
+      "status": "planned",
+      "plannedAnchor": "core/hub.mjs#registerProject"
+    },
+    {
+      "anchor": "core/hub.mjs#appendHubLog",
+      "kind": "Function",
+      "filePath": "core/hub.mjs",
+      "startLine": 122,
+      "endLine": 145,
+      "change": "added",
+      "status": "planned",
+      "plannedAnchor": "core/hub.mjs#appendHubLog"
+    },
+    {
+      "anchor": "core/hub.mjs#readHubSolutions",
+      "kind": "Function",
+      "filePath": "core/hub.mjs",
+      "startLine": 147,
+      "endLine": 157,
+      "change": "added",
+      "status": "planned",
+      "plannedAnchor": "core/hub.mjs#readHubSolutions"
+    },
+    {
+      "anchor": "core/hub.mjs#promoteSolution",
+      "kind": "Function",
+      "filePath": "core/hub.mjs",
+      "startLine": 159,
+      "endLine": 181,
+      "change": "added",
+      "status": "planned",
+      "plannedAnchor": "core/hub.mjs#promoteSolution"
+    },
+    {
+      "anchor": "core/hub.mjs#forgetProject",
+      "kind": "Function",
+      "filePath": "core/hub.mjs",
+      "startLine": 183,
+      "endLine": 188,
+      "change": "added",
+      "status": "planned",
+      "plannedAnchor": "core/hub.mjs#forgetProject"
+    },
+    {
+      "anchor": "core/hub.mjs#stats",
+      "kind": "Function",
+      "filePath": "core/hub.mjs",
+      "startLine": 228,
+      "endLine": 253,
+      "change": "added",
+      "status": "planned",
+      "plannedAnchor": "core/hub.mjs#stats"
+    },
+    {
+      "anchor": "core/hub.mjs#hubMain",
+      "kind": "Function",
+      "filePath": "core/hub.mjs",
+      "startLine": 259,
+      "endLine": 297,
+      "change": "added",
+      "status": "planned",
+      "plannedAnchor": "core/hub.mjs#hubMain"
+    },
+    {
+      "anchor": "core/init.mjs#formatInitSummary",
+      "kind": "Function",
+      "filePath": "core/init.mjs",
+      "startLine": 242,
+      "endLine": 263,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/init.mjs#formatInitSummary"
+    },
+    {
+      "anchor": "core/init.mjs#initProject",
+      "kind": "Function",
+      "filePath": "core/init.mjs",
+      "startLine": 265,
+      "endLine": 304,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/init.mjs#initProject"
+    },
+    {
+      "anchor": "core/plan-cli.mjs#impact",
+      "kind": "Function",
+      "filePath": "core/plan-cli.mjs",
+      "startLine": 209,
+      "endLine": 349,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/plan-cli.mjs#impact"
+    },
+    {
+      "anchor": "core/probe.mjs#runOne",
+      "kind": "Function",
+      "filePath": "core/probe.mjs",
+      "startLine": 51,
+      "endLine": 93,
+      "change": "modified",
+      "status": "planned",
+      "plannedAnchor": "core/probe.mjs#runOne"
+    }
+  ],
+  "actual": [
+    {
+      "anchor": "bin/pg.mjs#usage"
+    },
+    {
+      "anchor": "bin/pg.mjs#main"
+    },
+    {
+      "anchor": "core/capture.mjs#captureStep"
+    },
+    {
+      "anchor": "core/check.mjs#runCheck"
+    },
+    {
+      "anchor": "core/hub.mjs#hubRoot"
+    },
+    {
+      "anchor": "core/hub.mjs#projectIdFor"
+    },
+    {
+      "anchor": "core/hub.mjs#registerProject"
+    },
+    {
+      "anchor": "core/hub.mjs#appendHubLog"
+    },
+    {
+      "anchor": "core/hub.mjs#readHubSolutions"
+    },
+    {
+      "anchor": "core/hub.mjs#promoteSolution"
+    },
+    {
+      "anchor": "core/hub.mjs#forgetProject"
+    },
+    {
+      "anchor": "core/hub.mjs#stats"
+    },
+    {
+      "anchor": "core/hub.mjs#hubMain"
+    },
+    {
+      "anchor": "core/init.mjs#formatInitSummary"
+    },
+    {
+      "anchor": "core/init.mjs#initProject"
+    },
+    {
+      "anchor": "core/plan-cli.mjs#impact"
+    },
+    {
+      "anchor": "core/check.mjs#recordCheck"
+    },
+    {
+      "anchor": "core/hub.mjs#readJson"
+    },
+    {
+      "anchor": "core/hub.mjs#atomicWrite"
+    },
+    {
+      "anchor": "core/hub.mjs#projectsPath"
+    },
+    {
+      "anchor": "core/hub.mjs#solutionsPath"
+    },
+    {
+      "anchor": "core/hub.mjs#logPath"
+    },
+    {
+      "anchor": "core/hub.mjs#readProjects"
+    },
+    {
+      "anchor": "core/hub.mjs#readGraphProject"
+    },
+    {
+      "anchor": "core/hub.mjs#stackIds"
+    },
+    {
+      "anchor": "core/hub.mjs#touchProject"
+    },
+    {
+      "anchor": "core/hub.mjs#rotateLog"
+    },
+    {
+      "anchor": "core/hub.mjs#formatProject"
+    },
+    {
+      "anchor": "core/hub.mjs#formatSolution"
+    },
+    {
+      "anchor": "core/hub.mjs#percentile"
+    },
+    {
+      "anchor": "core/hub.mjs#median"
+    },
+    {
+      "anchor": "core/hub.mjs#parseSince"
+    },
+    {
+      "anchor": "core/hub.mjs#readHubLogs"
+    },
+    {
+      "anchor": "core/hub.mjs#formatStat"
+    },
+    {
+      "anchor": "core/hub.mjs#option"
+    },
+    {
+      "anchor": "core/plan-cli.mjs#readSolutions"
+    },
+    {
+      "anchor": "core/probe.mjs#runOne"
+    },
+    {
+      "anchor": "test/pg.test.mjs#hub: init registers once and suffixes a same-name root"
+    },
+    {
+      "anchor": "test/pg.test.mjs#hub: promoted solution is recalled with its source and hub false disables recall"
+    },
+    {
+      "anchor": "test/pg.test.mjs#hub: own solution wins over an identical hub source and is not duplicated"
+    },
+    {
+      "anchor": "test/pg.test.mjs#hub: promote rejects an id owned by another source unless renamed"
+    },
+    {
+      "anchor": "test/pg.test.mjs#hub: check logs exit and duration, and an unwritable hub does not change exit"
+    },
+    {
+      "anchor": "test/pg.test.mjs#hub stats: computes median, p90 and reports missing fields as n/a"
+    },
+    {
+      "anchor": "test/pg.test.mjs#hub log rotation: injectable limit keeps one rotated file"
+    },
+    {
+      "anchor": "test/pg.test.mjs#withHub"
+    },
+    {
+      "anchor": "test/pg.test.mjs#at"
+    }
+  ],
+  "plannedAnchors": [
+    "core/hub.mjs#hubRoot",
+    "core/hub.mjs#projectIdFor",
+    "core/hub.mjs#registerProject",
+    "core/hub.mjs#appendHubLog",
+    "core/hub.mjs#readHubSolutions",
+    "core/hub.mjs#promoteSolution",
+    "core/hub.mjs#forgetProject",
+    "core/hub.mjs#stats",
+    "core/hub.mjs#hubMain",
+    "bin/pg.mjs#usage",
+    "bin/pg.mjs#main",
+    "core/init.mjs#initProject",
+    "core/init.mjs#formatInitSummary",
+    "core/plan-cli.mjs#impact",
+    "core/check.mjs#runCheck",
+    "core/capture.mjs#captureStep",
+    "core/probe.mjs#runOne"
+  ],
+  "actualAnchors": [
+    "bin/pg.mjs#usage",
+    "bin/pg.mjs#main",
+    "core/capture.mjs#captureStep",
+    "core/check.mjs#runCheck",
+    "core/hub.mjs#hubRoot",
+    "core/hub.mjs#projectIdFor",
+    "core/hub.mjs#registerProject",
+    "core/hub.mjs#appendHubLog",
+    "core/hub.mjs#readHubSolutions",
+    "core/hub.mjs#promoteSolution",
+    "core/hub.mjs#forgetProject",
+    "core/hub.mjs#stats",
+    "core/hub.mjs#hubMain",
+    "core/init.mjs#formatInitSummary",
+    "core/init.mjs#initProject",
+    "core/plan-cli.mjs#impact",
+    "core/check.mjs#recordCheck",
+    "core/hub.mjs#readJson",
+    "core/hub.mjs#atomicWrite",
+    "core/hub.mjs#projectsPath",
+    "core/hub.mjs#solutionsPath",
+    "core/hub.mjs#logPath",
+    "core/hub.mjs#readProjects",
+    "core/hub.mjs#readGraphProject",
+    "core/hub.mjs#stackIds",
+    "core/hub.mjs#touchProject",
+    "core/hub.mjs#rotateLog",
+    "core/hub.mjs#formatProject",
+    "core/hub.mjs#formatSolution",
+    "core/hub.mjs#percentile",
+    "core/hub.mjs#median",
+    "core/hub.mjs#parseSince",
+    "core/hub.mjs#readHubLogs",
+    "core/hub.mjs#formatStat",
+    "core/hub.mjs#option",
+    "core/plan-cli.mjs#readSolutions",
+    "core/probe.mjs#runOne",
+    "test/pg.test.mjs#hub: init registers once and suffixes a same-name root",
+    "test/pg.test.mjs#hub: promoted solution is recalled with its source and hub false disables recall",
+    "test/pg.test.mjs#hub: own solution wins over an identical hub source and is not duplicated",
+    "test/pg.test.mjs#hub: promote rejects an id owned by another source unless renamed",
+    "test/pg.test.mjs#hub: check logs exit and duration, and an unwritable hub does not change exit",
+    "test/pg.test.mjs#hub stats: computes median, p90 and reports missing fields as n/a",
+    "test/pg.test.mjs#hub log rotation: injectable limit keeps one rotated file",
+    "test/pg.test.mjs#withHub",
+    "test/pg.test.mjs#at"
+  ],
+  "plannedNotDone": [],
+  "warnings": [
+    "caller not reviewed: core/capture.mjs#captureStep is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/check.mjs#runCheck is called by 2 unchanged surface nodes",
+    "caller not reviewed: core/init.mjs#initProject is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/plan-cli.mjs#impact is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/probe.mjs#runOne is called by 1 unchanged surface nodes"
+  ],
+  "twinWarnings": [],
+  "duplicateWarnings": [],
+  "callerWarnings": [
+    "caller not reviewed: core/capture.mjs#captureStep is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/check.mjs#runCheck is called by 2 unchanged surface nodes",
+    "caller not reviewed: core/init.mjs#initProject is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/plan-cli.mjs#impact is called by 1 unchanged surface nodes",
+    "caller not reviewed: core/probe.mjs#runOne is called by 1 unchanged surface nodes"
+  ],
+  "flowsTouched": [],
+  "prediction": {
+    "flows": {
+      "hit": [],
+      "missed": [],
+      "extra": []
+    },
+    "anchors": {
+      "hit": [
+        "core/hub.mjs#hubRoot",
+        "core/hub.mjs#projectIdFor",
+        "core/hub.mjs#registerProject",
+        "core/hub.mjs#appendHubLog",
+        "core/hub.mjs#readHubSolutions",
+        "core/hub.mjs#promoteSolution",
+        "core/hub.mjs#forgetProject",
+        "core/hub.mjs#stats",
+        "core/hub.mjs#hubMain",
+        "bin/pg.mjs#usage",
+        "bin/pg.mjs#main",
+        "core/init.mjs#initProject",
+        "core/init.mjs#formatInitSummary",
+        "core/plan-cli.mjs#impact",
+        "core/check.mjs#runCheck",
+        "core/capture.mjs#captureStep",
+        "core/probe.mjs#runOne"
+      ],
+      "missed": [],
+      "extra": [
+        "core/check.mjs#recordCheck",
+        "core/hub.mjs#readJson",
+        "core/hub.mjs#atomicWrite",
+        "core/hub.mjs#projectsPath",
+        "core/hub.mjs#solutionsPath",
+        "core/hub.mjs#logPath",
+        "core/hub.mjs#readProjects",
+        "core/hub.mjs#readGraphProject",
+        "core/hub.mjs#stackIds",
+        "core/hub.mjs#touchProject",
+        "core/hub.mjs#rotateLog",
+        "core/hub.mjs#formatProject",
+        "core/hub.mjs#formatSolution",
+        "core/hub.mjs#percentile",
+        "core/hub.mjs#median",
+        "core/hub.mjs#parseSince",
+        "core/hub.mjs#readHubLogs",
+        "core/hub.mjs#formatStat",
+        "core/hub.mjs#option",
+        "core/plan-cli.mjs#readSolutions",
+        "test/pg.test.mjs#hub: init registers once and suffixes a same-name root",
+        "test/pg.test.mjs#hub: promoted solution is recalled with its source and hub false disables recall",
+        "test/pg.test.mjs#hub: own solution wins over an identical hub source and is not duplicated",
+        "test/pg.test.mjs#hub: promote rejects an id owned by another source unless renamed",
+        "test/pg.test.mjs#hub: check logs exit and duration, and an unwritable hub does not change exit",
+        "test/pg.test.mjs#hub stats: computes median, p90 and reports missing fields as n/a",
+        "test/pg.test.mjs#hub log rotation: injectable limit keeps one rotated file",
+        "test/pg.test.mjs#withHub",
+        "test/pg.test.mjs#at"
+      ]
+    }
+  },
+  "force": "task implementation checkpoint",
+  "planChanged": false,
+  "anchorDifference": null
+}

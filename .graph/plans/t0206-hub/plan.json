@@ -7,14 +7,20 @@
       "delta": {
         "add": [
           "core/hub.mjs#hubRoot",
+          "core/hub.mjs#projectIdFor",
           "core/hub.mjs#registerProject",
           "core/hub.mjs#appendHubLog",
+          "core/hub.mjs#readHubSolutions",
           "core/hub.mjs#promoteSolution",
+          "core/hub.mjs#forgetProject",
+          "core/hub.mjs#stats",
           "core/hub.mjs#hubMain"
         ],
         "modify": [
+          "bin/pg.mjs#usage",
           "bin/pg.mjs#main",
           "core/init.mjs#initProject",
+          "core/init.mjs#formatInitSummary",
           "core/plan-cli.mjs#impact",
           "core/check.mjs#runCheck",
           "core/capture.mjs#captureStep",
