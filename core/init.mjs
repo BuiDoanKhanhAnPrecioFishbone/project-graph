@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_CONFIG, matchesGlob, readJsonIfPresent } from './config.mjs';
 import { auditDuplicates } from './dups.mjs';
 import { createLocalEngine } from './engine-local.mjs';
+import { registerProject } from './hub.mjs';
 
 const CODE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.cs'];
 const OUTPUT_DIRECTORIES = new Set(['dist', 'out', 'build', '.next', 'coverage', 'public']);
@@ -238,7 +239,7 @@ function formatExclusionEvidence(evidence) {
   return `${examples.join('; ')}${remaining ? `; (+${remaining} more)` : ''}`;
 }
 
-export function formatInitSummary({ root, detection, indexStats, symbols, graph, duplicates, graphGitignore, durationMs }) {
+export function formatInitSummary({ root, detection, indexStats, symbols, graph, duplicates, graphGitignore, durationMs, hubWarning }) {
   const lines = [
     `pg init · ${root} · ${(durationMs / 1000).toFixed(1)} s`,
     `indexed: ${indexStats.files} files (${indexStats.parsed} parsed, ${indexStats.cached} cached) · ${symbols.length} symbols · ${symbols.filter((symbol) => symbol.kind === 'Route').length} routes · ${(graph.edges ?? []).filter((edge) => edge.kind === 'CALLS').length} call edges`,
@@ -257,6 +258,7 @@ export function formatInitSummary({ root, detection, indexStats, symbols, graph,
     '  pg plan impact <id> --step 1',
     '  pg check --plan <id> --step 1',
   );
+  if (hubWarning) lines.push(`warning: ${hubWarning}`);
   return lines.join('\n');
 }
 
@@ -292,6 +294,11 @@ export async function initProject({ root = process.cwd(), dryRun = false, force 
     graphGitignore,
     dryRun: false,
   };
+  try {
+    result.hubProject = registerProject({ root: resolvedRoot, stacks: detection.stacks });
+  } catch (error) {
+    result.hubWarning = `hub unavailable: ${error instanceof Error ? error.message : String(error)}`;
+  }
   result.summary = formatInitSummary({ ...result, durationMs: Date.now() - started });
   return result;
 }

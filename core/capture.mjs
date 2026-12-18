@@ -7,6 +7,7 @@ import { createLocalEngine } from './engine-local.mjs';
 import { readGraphConfig } from './config.mjs';
 import { actualAnchorList, git, prediction } from './plan-cli.mjs';
 import { anchorMatches, planAnchors, planHash, readPlan, planStep } from './plan.mjs';
+import { appendHubLog, projectIdFor } from './hub.mjs';
 
 function writeJson(path, value) {
   mkdirSync(dirname(path), { recursive: true });
@@ -77,6 +78,22 @@ export async function captureStep(root, id, stepNumber, base, forceReason, solut
     solution.evidence = [...new Set([...(solution.evidence ?? []), relative(root, stepPath).replaceAll('\\', '/')])];
     writeJson(solutionPath, solution);
   }
+  const logResult = appendHubLog({
+    project: projectIdFor(root),
+    cmd: 'capture',
+    plan: id,
+    step: step.n,
+    exit: result.exitCode,
+    ms: Math.round((result.durationSeconds ?? 0) * 1000),
+    counts: {
+      violations: result.violations?.length ?? 0,
+      warnings: result.warnings?.length ?? 0,
+      surface: result.surface?.length ?? 0,
+      notPlanned: (result.planActual ?? []).filter((node) => node.status === 'NOT PLANNED').length,
+      plannedNotDone: result.planMissing?.length ?? 0,
+    },
+  }, { root });
+  if (!logResult.ok) process.stdout.write(`! ${logResult.warning}\n`);
 
   function compactNode(node) {
     return {

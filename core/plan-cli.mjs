@@ -11,6 +11,7 @@ import { detectStacks } from './init.mjs';
 import { buildProjectGraph } from './graph.mjs';
 import { callersTree } from './callers.mjs';
 import { runPlugins } from './plugins.mjs';
+import { projectIdFor, readHubSolutions, appendHubLog } from './hub.mjs';
 import {
   jaccard, planAnchors, planHash, planStep, readPlan, selectedPlanSteps,
 } from './plan.mjs';
@@ -90,6 +91,7 @@ function readSolutions(root, config) {
     sources.push({ dir, own: false });
   }
   const solutions = [];
+  const projectId = projectIdFor(root);
   for (const { dir, own } of sources) {
     if (!existsSync(dir)) continue;
     for (const file of readdirSync(dir).sort()) {
@@ -97,13 +99,27 @@ function readSolutions(root, config) {
       const solution = JSON.parse(readFileSync(join(dir, file), 'utf8'));
       solutions.push({
         ...solution,
+        source: solution.source ?? (own ? projectId : undefined),
         _own: own,
         _sourceDir: dir,
         _source: solutionSourceLabel(solution, dir, ownDir, config),
       });
     }
   }
-  return { solutions, warnings };
+  if (config.hub !== false) {
+    for (const solution of readHubSolutions()) {
+      solutions.push({ ...solution, _own: false, _sourceDir: null, _source: solution.source ?? 'hub' });
+    }
+  }
+  const unique = [];
+  const keys = new Set();
+  for (const solution of solutions) {
+    const key = `${solution.source ?? solution._source ?? 'unknown'}:${solution.id}`;
+    if (keys.has(key)) continue;
+    keys.add(key);
+    unique.push(solution);
+  }
+  return { solutions: unique, warnings };
 }
 
 function matchSolutions(root, config, plan, step, anchors, plannedSet, stepPathList) {
@@ -191,6 +207,7 @@ function prediction(planned, actual, matches = (left, right) => left === right) 
 }
 
 export async function impact(root, id, stepNumber, json = false, base = 'HEAD', rebase = false) {
+  const started = Date.now();
   const plan = readPlan(root, id);
   const step = planStep(plan, stepNumber ?? plan.steps?.[0]?.n);
   const impactPath = join(root, '.graph', 'plans', id, 'impact.json');
@@ -312,6 +329,19 @@ export async function impact(root, id, stepNumber, json = false, base = 'HEAD', 
     ],
     exitCode: violations.length ? 3 : warnings.length ? 1 : 0,
   };
+  const logResult = appendHubLog({
+    project: projectIdFor(root),
+    cmd: 'plan impact',
+    plan: id,
+    step: step.n,
+    exit: result.exitCode,
+    ms: Date.now() - started,
+    counts: { violations: violations.length, warnings: warnings.length },
+  }, { root });
+  if (!logResult.ok) {
+    result.warnings.push(logResult.warning);
+    result.lines.push(`! ${logResult.warning}`);
+  }
   const record = { ...result, time: new Date().toISOString() };
   writeJson(join(root, '.graph', 'plans', id, 'impact.json'), record);
   process.stdout.write(json ? `${JSON.stringify(record, null, 2)}\n` : `${record.lines.join('\n')}\nexit ${record.exitCode}\n`);

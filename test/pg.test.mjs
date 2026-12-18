@@ -31,10 +31,36 @@ import { baseFor } from '../core/base.mjs';
 import { buildBlocks, buildReviewItems, parseArgs as parseViewArgs, parseViewPatch, placedLineCount, renderViewHtml, renderViewMarkdown } from '../core/view.mjs';
 import { facts as tsFacts, symbols as tsSymbols } from '../plugins/lang-ts/index.mjs';
 import { detectStacks, initProject } from '../core/init.mjs';
+import {
+  appendHubLog,
+  DEFAULT_LOG_ROTATE_BYTES,
+  hubMain,
+  promoteSolution,
+  readHubSolutions,
+  registerProject,
+  stats as hubStats,
+} from '../core/hub.mjs';
 
 const PRODUCT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const FAKE_ROOT = mkdtempSync(join(tmpdir(), 'graph-fake-root-'));
-test.after(() => rmSync(FAKE_ROOT, { recursive: true, force: true }));
+const TEST_PG_HOME = mkdtempSync(join(tmpdir(), 'graph-test-hub-'));
+process.env.PG_HOME = TEST_PG_HOME;
+test.after(() => {
+  rmSync(FAKE_ROOT, { recursive: true, force: true });
+  rmSync(TEST_PG_HOME, { recursive: true, force: true });
+});
+
+async function withHub(callback) {
+  const previous = process.env.PG_HOME;
+  const home = await mkdtemp(join(tmpdir(), 'graph-hub-case-'));
+  process.env.PG_HOME = home;
+  try {
+    return await callback(home);
+  } finally {
+    process.env.PG_HOME = previous;
+    await rm(home, { recursive: true, force: true });
+  }
+}
 
 test('git-diff parses added and deleted line ranges', () => {
   const diff = [
@@ -2986,6 +3012,166 @@ test('view: top-level code lines go to one item; test-file lines to one item per
   assert.equal(result.filter((item) => item.rest && item.test).length, 1);
   assert.deepEqual(codeItem.blocks.map((block) => block.file), ['src.ts']);
   assert.deepEqual(testItem.blocks.map((block) => block.file), ['tests/a.test.ts']);
+});
+
+test('hub: init registers once and suffixes a same-name root', async () => {
+  await withHub(async (home) => {
+    const parent = await mkdtemp(join(tmpdir(), 'graph-hub-roots-'));
+    const first = join(parent, 'project');
+    const second = join(parent, 'other', 'project');
+    await mkdir(first, { recursive: true });
+    await mkdir(second, { recursive: true });
+    try {
+      await initProject({ root: first });
+      await initProject({ root: first, force: true });
+      await initProject({ root: second });
+      const projects = JSON.parse(await readFile(join(home, 'projects.json'), 'utf8')).projects;
+      assert.equal(projects.length, 2);
+      assert.deepEqual(projects.map((project) => project.id), ['project', 'project-2']);
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
+  });
+});
+
+test('hub: promoted solution is recalled with its source and hub false disables recall', async () => {
+  await withHub(async (home) => {
+    const source = await mkdtemp(join(tmpdir(), 'graph-hub-source-'));
+    await mkdir(join(source, '.graph', 'solutions'), { recursive: true });
+    await writeFile(join(source, '.graph', 'graph.json'), JSON.stringify({ project: 'source-project' }));
+    await writeFile(join(source, '.graph', 'solutions', 'download.json'), JSON.stringify({
+      id: 'download', title: 'Download handling', problem: 'download', approach: 'use headers',
+      keywords: ['download'], stacks: [], anchors: [], evidence: ['.graph/plans/p/steps/1.json'],
+      status: 'proven', source: 'local',
+    }));
+    promoteSolution({ root: source, id: 'download' });
+    const f = await graphFixture({ graphConfig: { hub: true } });
+    try {
+      await planFixture(f, { delta: { add: [], modify: [], remove: [] } });
+      const planPath = join(f.root, '.graph', 'plans', 'p', 'plan.json');
+      await writeFile(planPath, JSON.stringify({ id: 'p', goal: 'download handling', steps: [{ n: 1, delta: { add: [], modify: [], remove: [] } }] }));
+      await planMain(['impact', 'p', '--root', f.root]);
+      const recalled = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8')).solutions;
+      assert.equal(recalled[0].source, 'source-project');
+      const config = JSON.parse(await readFile(join(f.root, '.graph', 'graph.json'), 'utf8'));
+      config.hub = false;
+      await writeFile(join(f.root, '.graph', 'graph.json'), JSON.stringify(config));
+      await planMain(['impact', 'p', '--root', f.root]);
+      assert.deepEqual(JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8')).solutions, []);
+    } finally {
+      await closeFixture(f);
+      await rm(source, { recursive: true, force: true });
+    }
+  });
+});
+
+test('hub: own solution wins over an identical hub source and is not duplicated', async () => {
+  await withHub(async (home) => {
+    const source = await mkdtemp(join(tmpdir(), 'graph-hub-own-source-'));
+    await mkdir(join(source, '.graph', 'solutions'), { recursive: true });
+    await writeFile(join(source, '.graph', 'graph.json'), JSON.stringify({ project: 'shared-source' }));
+    await writeFile(join(source, '.graph', 'solutions', 'same.json'), JSON.stringify({
+      id: 'same', title: 'Hub title', problem: 'hub', approach: 'hub', keywords: ['shared'],
+      stacks: [], anchors: [], evidence: [], status: 'candidate',
+    }));
+    promoteSolution({ root: source, id: 'same' });
+    const f = await graphFixture();
+    try {
+      await mkdir(join(f.root, '.graph', 'solutions'), { recursive: true });
+      await writeFile(join(f.root, '.graph', 'solutions', 'same.json'), JSON.stringify({
+        id: 'same', title: 'Own title', problem: 'own', approach: 'own', keywords: ['shared'],
+        stacks: [], anchors: [], evidence: [], status: 'proven', source: 'shared-source',
+      }));
+      await planFixture(f, { delta: { add: [], modify: [], remove: [] } });
+      await writeFile(join(f.root, '.graph', 'plans', 'p', 'plan.json'), JSON.stringify({
+        id: 'p', goal: 'shared', steps: [{ n: 1, delta: { add: [], modify: [], remove: [] } }],
+      }));
+      await planMain(['impact', 'p', '--root', f.root]);
+      const solutions = JSON.parse(await readFile(join(f.root, '.graph', 'plans', 'p', 'impact.json'), 'utf8')).solutions;
+      assert.equal(solutions.length, 1);
+      assert.equal(solutions[0].title, 'Own title');
+    } finally {
+      await closeFixture(f);
+      await rm(source, { recursive: true, force: true });
+    }
+  });
+});
+
+test('hub: promote rejects an id owned by another source unless renamed', async () => {
+  await withHub(async () => {
+    const first = await mkdtemp(join(tmpdir(), 'graph-hub-clash-a-'));
+    const second = await mkdtemp(join(tmpdir(), 'graph-hub-clash-b-'));
+    try {
+      for (const root of [first, second]) {
+        await mkdir(join(root, '.graph', 'solutions'), { recursive: true });
+        await writeFile(join(root, '.graph', 'solutions', 'same.json'), JSON.stringify({
+          id: 'same', title: 'Same', problem: 'same', approach: 'same', keywords: ['same'],
+          stacks: [], anchors: [], evidence: [], status: 'candidate',
+        }));
+      }
+      promoteSolution({ root: first, id: 'same' });
+      assert.throws(() => promoteSolution({ root: second, id: 'same' }), /use --as/);
+      assert.equal(promoteSolution({ root: second, id: 'same', as: 'other' }).id, 'other');
+    } finally {
+      await rm(first, { recursive: true, force: true });
+      await rm(second, { recursive: true, force: true });
+    }
+  });
+});
+
+test('hub: check logs exit and duration, and an unwritable hub does not change exit', async () => {
+  await withHub(async (home) => {
+    const f = await graphFixture();
+    try {
+      const clean = await runCheck({ root: f.root, base: 'HEAD', noIndex: true });
+      assert.equal(clean.exitCode, 0);
+      const line = JSON.parse((await readFile(join(home, 'log.jsonl'), 'utf8')).trim().split('\n').find((item) => JSON.parse(item).cmd === 'check'));
+      assert.equal(line.exit, 0);
+      assert.ok(Number.isFinite(line.ms));
+      const blocked = join(home, 'not-a-directory');
+      await writeFile(blocked, 'locked');
+      process.env.PG_HOME = blocked;
+      const result = await runCheck({ root: f.root, base: 'HEAD', noIndex: true });
+      assert.equal(result.exitCode, 0);
+      assert.match(result.summary, /hub unavailable/);
+    } finally {
+      await closeFixture(f);
+    }
+  });
+});
+
+test('hub stats: computes median, p90 and reports missing fields as n/a', async () => {
+  await withHub(async (home) => {
+    const at = (day) => `2026-12-${String(day).padStart(2, '0')}T00:00:00.000Z`;
+    appendHubLog({ at: at(1), project: 'p', cmd: 'check', exit: 0, ms: 100, counts: { surface: 1, warnings: 2, dismissed: 1 } }, { home });
+    appendHubLog({ at: at(2), project: 'p', cmd: 'check', exit: 1, ms: 300, counts: { surface: 1, warnings: 1, dismissed: 0 } }, { home });
+    appendHubLog({ at: at(3), project: 'p', cmd: 'check', exit: 0, ms: 999, counts: { surface: 0, warnings: 0, dismissed: 0 } }, { home });
+    appendHubLog({ at: at(4), project: 'p', cmd: 'capture', exit: 0, counts: { notPlanned: 0, plannedNotDone: 0 } }, { home });
+    appendHubLog({ at: at(5), project: 'p', cmd: 'capture', exit: 1, counts: { notPlanned: 1, plannedNotDone: 0 } }, { home });
+    const result = hubStats({ project: 'p', since: '30d', home, now: Date.parse(at(30)) });
+    assert.equal(result.medianMs, 200);
+    assert.equal(result.p90Ms, 300);
+    assert.equal(result.warnings, 3);
+    assert.equal(result.dismissed, 1);
+    assert.deepEqual([result.cleanSteps, result.totalSteps], [1, 2]);
+    appendHubLog({ at: at(6), project: 'missing', cmd: 'check', exit: 0, counts: { surface: 1 } }, { home });
+    const missing = hubStats({ project: 'missing', since: '30d', home, now: Date.parse(at(30)) });
+    assert.equal(missing.medianMs, null);
+    assert.equal(missing.dismissed, null);
+  });
+});
+
+test('hub log rotation: injectable limit keeps one rotated file', async () => {
+  await withHub(async (home) => {
+    const result = appendHubLog({
+      project: 'p', cmd: 'probe', exit: 0, ms: 1, payload: 'x'.repeat(256),
+    }, { home, maxBytes: 100 });
+    assert.equal(result.ok, true);
+    assert.equal(existsSync(join(home, 'log.1.jsonl')), true);
+    assert.equal(existsSync(join(home, 'log.jsonl')), true);
+    assert.ok(DEFAULT_LOG_ROTATE_BYTES > 100);
+    assert.deepEqual(readHubSolutions(home), []);
+  });
 });
 
 test('view: a route item shows its handler code; the handler is not listed twice', () => {

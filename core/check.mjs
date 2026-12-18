@@ -13,6 +13,31 @@ import { compareTwins } from './twins.mjs';
 import { runPlugins, selectedFlows } from './plugins.mjs';
 import { renderSummary } from './report.mjs';
 import { baseFor, gitRef } from './base.mjs';
+import { appendHubLog, projectIdFor } from './hub.mjs';
+
+function recordCheck(root, result, options, started) {
+  const counts = {
+    violations: result.violations?.length ?? 0,
+    warnings: result.warnings?.length ?? 0,
+    surface: result.surface?.length ?? 0,
+    notPlanned: (result.planActual ?? []).filter((node) => node.status === 'NOT PLANNED').length,
+    plannedNotDone: result.planMissing?.length ?? 0,
+  };
+  const logged = appendHubLog({
+    project: projectIdFor(root),
+    cmd: 'check',
+    plan: options.planId ?? null,
+    step: options.step ?? null,
+    exit: result.exitCode,
+    ms: Date.now() - started,
+    counts,
+  }, { root });
+  if (!logged.ok) {
+    result.warnings = [...(result.warnings ?? []), logged.warning];
+    result.summary = `${result.summary ?? ''}\n  ! ${logged.warning}`;
+  }
+  return result;
+}
 
 export async function runCheck(options = {}) {
   const root = options.root ?? process.cwd();
@@ -120,7 +145,7 @@ export async function runCheck(options = {}) {
           writeFileSync(join(outDir, `step-${effectiveStep}.check.json`), `${JSON.stringify(result, null, 2)}\n`);
         }
       }
-      return result;
+      return recordCheck(root, result, options, started);
     }
     const planResult = comparePlan(surface, plan, effectiveStep, [...surface, ...internal]);
     const twins = options.twins ?? readJsonIfPresent(join(root, '.graph', 'twins.json'), { groups: [], distinct: [] });
@@ -261,9 +286,9 @@ export async function runCheck(options = {}) {
         writeFileSync(join(outDir, `step-${effectiveStep}.check.json`), `${JSON.stringify(result, null, 2)}\n`);
       }
     }
-    return result;
+    return recordCheck(root, result, options, started);
   } catch (error) {
-    return {
+    return recordCheck(root, {
       base: options.base ?? 'HEAD',
       baseSource: options.base ? 'explicit' : undefined,
       surface: [],
@@ -281,7 +306,7 @@ export async function runCheck(options = {}) {
       error: error instanceof Error ? error.message : String(error),
       summary: `check error: ${error instanceof Error ? error.message : String(error)}`,
       phaseSeconds,
-    };
+    }, options, started);
   }
 }
 

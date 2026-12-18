@@ -25,3 +25,8 @@ Exit 0 is clean, 1 has warnings, 3 has violations, and 2 is a tool error. `NOT P
 Never add a pair to `distinct` or a twin policy to silence a warning without the user's approval. Never edit `plan.json` only to make a check pass. Never use `--force` for capture without the user's approval.
 
 Anchors use `path#symbol`, for example `src/orders.ts#calculateTotal` or `api/Orders.cs#OrdersController.List`. Routes use `GET /orders/{id}`. Use the exact path and symbol name; name similarity is only an impact hint.
+
+The user-level knowledge hub is stored at `PG_HOME` (or `~/.project-graph/`). `pg init` registers a project;
+`pg hub promote <id>` shares a proven solution; `pg plan impact` recalls matching hub solutions unless
+`graph.json` sets `"hub": false`; and `pg hub stats` reports timing and gate measures. Hub writes are ancillary:
+if the hub is unavailable, the graph command keeps its original exit code and prints one warning.

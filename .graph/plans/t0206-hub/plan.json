@@ -1,0 +1,32 @@
+{
+  "id": "t0206-hub",
+  "goal": "Add a user-level project graph knowledge hub for registry, solution recall, command logs and stats",
+  "steps": [
+    {
+      "n": 1,
+      "delta": {
+        "add": [
+          "core/hub.mjs#hubRoot",
+          "core/hub.mjs#registerProject",
+          "core/hub.mjs#appendHubLog",
+          "core/hub.mjs#promoteSolution",
+          "core/hub.mjs#hubMain"
+        ],
+        "modify": [
+          "bin/pg.mjs#main",
+          "core/init.mjs#initProject",
+          "core/plan-cli.mjs#impact",
+          "core/check.mjs#runCheck",
+          "core/capture.mjs#captureStep",
+          "core/probe.mjs#runOne"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "core/config.mjs#readGraphConfig",
+        "core/plan-cli.mjs#matchSolutions",
+        "core/init.mjs#detectStacks"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,297 @@
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+
+export const DEFAULT_LOG_ROTATE_BYTES = 5 * 1024 * 1024;
+
+function readJson(path, fallback) {
+  if (!existsSync(path)) return fallback;
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+function atomicWrite(path, value) {
+  mkdirSync(dirname(path), { recursive: true });
+  const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`);
+    renameSync(temp, path);
+  } finally {
+    if (existsSync(temp)) rmSync(temp, { force: true });
+  }
+}
+
+export function hubRoot() {
+  return resolve(process.env.PG_HOME || join(homedir(), '.project-graph'));
+}
+
+function projectsPath(home) {
+  return join(home, 'projects.json');
+}
+
+function solutionsPath(home, id) {
+  return join(home, 'solutions', `${id}.json`);
+}
+
+function logPath(home) {
+  return join(home, 'log.jsonl');
+}
+
+function readProjects(home) {
+  const record = readJson(projectsPath(home), { projects: [] });
+  return Array.isArray(record.projects) ? record.projects : [];
+}
+
+function readGraphProject(root) {
+  const path = join(root, '.graph', 'graph.json');
+  const config = readJson(path, {});
+  return typeof config.project === 'string' && config.project.trim() ? config.project.trim() : null;
+}
+
+export function projectIdFor(root, projects = null) {
+  const resolvedRoot = resolve(root);
+  const existing = (projects ?? readProjects(hubRoot())).find((project) => resolve(project.root) === resolvedRoot);
+  return existing?.id ?? readGraphProject(resolvedRoot) ?? basename(resolvedRoot);
+}
+
+function stackIds(stacks = []) {
+  return [...new Set(stacks.map((stack) => typeof stack === 'string' ? stack : stack.id)
+    .map((stack) => String(stack ?? '').trim()).filter(Boolean))];
+}
+
+export function registerProject({ root = process.cwd(), id = null, stacks = [] } = {}) {
+  const home = hubRoot();
+  const resolvedRoot = resolve(root);
+  const projects = readProjects(home);
+  const existing = projects.find((project) => resolve(project.root) === resolvedRoot);
+  const now = new Date().toISOString();
+  if (existing) {
+    if (stackIds(stacks).length) existing.stacks = stackIds(stacks);
+    atomicWrite(projectsPath(home), { projects });
+    return existing;
+  }
+
+  const requested = id?.trim() || readGraphProject(resolvedRoot) || basename(resolvedRoot);
+  let candidate = requested;
+  let suffix = 2;
+  while (projects.some((project) => project.id === candidate)) candidate = `${requested}-${suffix++}`;
+  const project = {
+    id: candidate,
+    root: resolvedRoot,
+    stacks: stackIds(stacks),
+    registeredAt: now,
+    lastSeenAt: now,
+  };
+  atomicWrite(projectsPath(home), { projects: [...projects, project] });
+  return project;
+}
+
+function touchProject(home, root, id, stacks = []) {
+  const resolvedRoot = resolve(root);
+  const projects = readProjects(home);
+  const existing = projects.find((project) => resolve(project.root) === resolvedRoot);
+  if (!existing) {
+    registerProject({ root, id, stacks });
+    return;
+  }
+  const lastSeen = Date.parse(existing.lastSeenAt ?? '');
+  if (Number.isFinite(lastSeen) && Date.now() - lastSeen < 60_000) return;
+  existing.lastSeenAt = new Date().toISOString();
+  if (stackIds(stacks).length) existing.stacks = stackIds(stacks);
+  atomicWrite(projectsPath(home), { projects });
+}
+
+function rotateLog(home, maxBytes) {
+  const path = logPath(home);
+  if (!existsSync(path) || statSync(path).size <= maxBytes) return;
+  const rotated = join(home, 'log.1.jsonl');
+  if (existsSync(rotated)) rmSync(rotated, { force: true });
+  renameSync(path, rotated);
+  writeFileSync(path, '');
+}
+
+export function appendHubLog(entry, {
+  root = null,
+  stacks = [],
+  home = hubRoot(),
+  maxBytes = DEFAULT_LOG_ROTATE_BYTES,
+} = {}) {
+  try {
+    mkdirSync(home, { recursive: true });
+    const project = entry.project ?? (root ? projectIdFor(root) : null);
+    if (entry.cmd === 'check' && root) touchProject(home, root, project, stacks);
+    appendFileSync(logPath(home), `${JSON.stringify({
+      at: new Date().toISOString(),
+      ...entry,
+      ...(project ? { project } : {}),
+    })}\n`);
+    rotateLog(home, maxBytes);
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      warning: `hub unavailable: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+export function readHubSolutions(home = hubRoot()) {
+  const dir = join(home, 'solutions');
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((file) => file.endsWith('.json')).sort().flatMap((file) => {
+    try {
+      return [JSON.parse(readFileSync(join(dir, file), 'utf8'))];
+    } catch {
+      return [];
+    }
+  });
+}
+
+export function promoteSolution({ root = process.cwd(), id, as = null } = {}) {
+  if (!id) throw new Error('hub promote requires a solution id');
+  const sourcePath = join(resolve(root), '.graph', 'solutions', `${id}.json`);
+  if (!existsSync(sourcePath)) throw new Error(`Missing solution: ${id}`);
+  const local = JSON.parse(readFileSync(sourcePath, 'utf8'));
+  const project = registerProject({ root });
+  const targetId = as?.trim() || id;
+  const home = hubRoot();
+  const existing = readHubSolutions(home).find((solution) => solution.id === targetId);
+  if (existing && existing.source !== project.id) {
+    throw new Error(`solution id ${targetId} is already owned by ${existing.source}; use --as <new-id>`);
+  }
+  const evidence = (local.evidence ?? []).map((path) =>
+    String(path).startsWith(`${project.id}:`) ? String(path) : `${project.id}:${path}`);
+  const solution = {
+    ...local,
+    id: targetId,
+    source: project.id,
+    evidence: [...new Set(evidence)],
+  };
+  atomicWrite(solutionsPath(home, targetId), solution);
+  return solution;
+}
+
+export function forgetProject(id, home = hubRoot()) {
+  const projects = readProjects(home);
+  const next = projects.filter((project) => project.id !== id);
+  if (next.length === projects.length) throw new Error(`Unknown project: ${id}`);
+  atomicWrite(projectsPath(home), { projects: next });
+}
+
+function formatProject(project) {
+  const missing = existsSync(project.root) ? '' : ' · missing';
+  return `${project.id} · ${project.root} · ${project.stacks?.join(',') || 'none'} · ${project.lastSeenAt ?? 'n/a'}${missing}`;
+}
+
+function formatSolution(solution) {
+  return `${solution.id} · ${solution.source ?? 'n/a'} · ${solution.status ?? 'candidate'} · ${(solution.keywords ?? []).join(',') || 'none'}`;
+}
+
+function percentile(values, fraction) {
+  if (!values.length) return null;
+  const index = Math.max(0, Math.ceil(values.length * fraction) - 1);
+  return values[index];
+}
+
+function median(values) {
+  if (!values.length) return null;
+  const middle = Math.floor(values.length / 2);
+  return values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
+}
+
+function parseSince(value) {
+  const match = /^(\d+)([dhm])$/i.exec(value ?? '');
+  if (!match) throw new Error(`invalid --since value: ${value}`);
+  const unit = { m: 60_000, h: 3_600_000, d: 86_400_000 }[match[2].toLowerCase()];
+  return Number(match[1]) * unit;
+}
+
+function readHubLogs(home) {
+  return ['log.1.jsonl', 'log.jsonl'].flatMap((file) => {
+    const path = join(home, file);
+    if (!existsSync(path)) return [];
+    return readFileSync(path, 'utf8').split(/\r?\n/).filter(Boolean).flatMap((line) => {
+      try { return [JSON.parse(line)]; } catch { return []; }
+    });
+  });
+}
+
+export function stats({ project = null, since = '30d', home = hubRoot(), now = Date.now() } = {}) {
+  const cutoff = now - parseSince(since);
+  const logs = readHubLogs(home).filter((entry) =>
+    (!project || entry.project === project) && Date.parse(entry.at ?? '') >= cutoff);
+  const checks = logs.filter((entry) => entry.cmd === 'check');
+  const changedChecks = checks.filter((entry) => Number(entry.counts?.surface ?? 0) > 0);
+  const times = changedChecks.map((entry) => Number(entry.ms)).filter(Number.isFinite).sort((a, b) => a - b);
+  const warnings = checks.map((entry) => entry.counts?.warnings).filter(Number.isFinite);
+  const dismissed = checks.map((entry) => entry.counts?.dismissed).filter(Number.isFinite);
+  const steps = logs.filter((entry) => entry.cmd === 'capture');
+  const cleanSteps = steps.filter((entry) => Number.isFinite(entry.counts?.notPlanned) &&
+    Number.isFinite(entry.counts?.plannedNotDone));
+  const cleanCount = cleanSteps.filter((entry) => entry.counts.notPlanned === 0 && entry.counts.plannedNotDone === 0).length;
+  const projectCounts = new Map();
+  for (const entry of checks) projectCounts.set(entry.project ?? 'n/a', (projectCounts.get(entry.project ?? 'n/a') ?? 0) + 1);
+  return {
+    medianMs: median(times),
+    p90Ms: percentile(times, 0.9),
+    warnings: warnings.length === checks.length ? warnings.reduce((sum, value) => sum + value, 0) : null,
+    dismissed: dismissed.length === checks.length ? dismissed.reduce((sum, value) => sum + value, 0) : null,
+    cleanSteps: cleanSteps.length === steps.length ? cleanCount : null,
+    totalSteps: cleanSteps.length === steps.length ? steps.length : null,
+    checkCount: checks.length,
+    projectCounts,
+  };
+}
+
+function formatStat(value, suffix = '') {
+  return value == null ? 'n/a' : `${value}${suffix}`;
+}
+
+export function hubMain(argv = process.argv.slice(2)) {
+  const [action, ...args] = argv;
+  const option = (name, fallback = null) => {
+    const index = args.indexOf(name);
+    return index >= 0 ? args[index + 1] : fallback;
+  };
+  const root = option('--root', process.cwd());
+  if (action === 'register') {
+    const project = registerProject({ root, id: option('--id') });
+    process.stdout.write(`${formatProject(project)}\n`);
+    return 0;
+  }
+  if (action === 'list') {
+    for (const project of readProjects(hubRoot())) process.stdout.write(`${formatProject(project)}\n`);
+    return 0;
+  }
+  if (action === 'forget') {
+    forgetProject(args[0]);
+    return 0;
+  }
+  if (action === 'promote') {
+    const solution = promoteSolution({ root, id: args[0], as: option('--as') });
+    process.stdout.write(`promoted ${solution.id} (${solution.source})\n`);
+    return 0;
+  }
+  if (action === 'solutions') {
+    for (const solution of readHubSolutions()) process.stdout.write(`${formatSolution(solution)}\n`);
+    return 0;
+  }
+  if (action === 'stats') {
+    const result = stats({ project: option('--project'), since: option('--since', '30d') });
+    process.stdout.write(`check time with a change: median ${formatStat(result.medianMs, ' ms')} · p90 ${formatStat(result.p90Ms, ' ms')}\n`);
+    process.stdout.write(`warnings dismissed: ${result.dismissed == null ? 'n/a' : `${result.dismissed}/${formatStat(result.warnings)}`}\n`);
+    process.stdout.write(`steps clean: ${result.cleanSteps == null ? 'n/a' : `${result.cleanSteps}/${result.totalSteps}`}\n`);
+    process.stdout.write(`check count: ${result.checkCount ? [...result.projectCounts].map(([id, count]) => `${id}=${count}`).join(', ') : 'n/a'}\n`);
+    return 0;
+  }
+  throw new Error(`unknown hub command: ${action ?? '<none>'}`);
+}

@@ -1,0 +1,190 @@
+{
+  "id": "t0206-hub",
+  "step": 1,
+  "goal": "Add a user-level project graph knowledge hub for registry, solution recall, command logs and stats",
+  "base": "a8ee29279b683bc561d5242ac460c09b9969b489",
+  "head": "a8ee29279b683bc561d5242ac460c09b9969b489",
+  "planHash": "e72919f61507d6b5900cb6e494b806f4ff27c9d7",
+  "anchors": {
+    "add": [
+      "core/hub.mjs#hubRoot",
+      "core/hub.mjs#registerProject",
+      "core/hub.mjs#appendHubLog",
+      "core/hub.mjs#promoteSolution",
+      "core/hub.mjs#hubMain"
+    ],
+    "modify": [
+      "bin/pg.mjs#main",
+      "core/init.mjs#initProject",
+      "core/plan-cli.mjs#impact",
+      "core/check.mjs#runCheck",
+      "core/capture.mjs#captureStep",
+      "core/probe.mjs#runOne"
+    ],
+    "remove": [],
+    "reuse": [
+      "core/config.mjs#readGraphConfig",
+      "core/plan-cli.mjs#matchSolutions",
+      "core/init.mjs#detectStacks"
+    ]
+  },
+  "callers": {
+    "bin/pg.mjs#main": {
+      "count": 0,
+      "prodCount": 0,
+      "testCount": 0,
+      "anchors": []
+    },
+    "core/init.mjs#initProject": {
+      "count": 2,
+      "prodCount": 2,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "bin/pg.mjs#main",
+          "status": "exact",
+          "line": 36,
+          "depth": 2
+        },
+        {
+          "anchor": "core/init.mjs#initMain",
+          "status": "exact",
+          "line": 315,
+          "depth": 1
+        }
+      ]
+    },
+    "core/plan-cli.mjs#impact": {
+      "count": 2,
+      "prodCount": 2,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "bin/pg.mjs#main",
+          "status": "exact",
+          "line": 42,
+          "depth": 2
+        },
+        {
+          "anchor": "core/plan-cli.mjs#planMain",
+          "status": "exact",
+          "line": 340,
+          "depth": 1
+        }
+      ]
+    },
+    "core/check.mjs#runCheck": {
+      "count": 6,
+      "prodCount": 6,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "core/capture.mjs#captureStep",
+          "status": "exact",
+          "line": 34,
+          "depth": 1
+        },
+        {
+          "anchor": "bin/pg.mjs#main",
+          "status": "exact",
+          "line": 37,
+          "depth": 2
+        },
+        {
+          "anchor": "core/check.mjs#main",
+          "status": "exact",
+          "line": 307,
+          "depth": 1
+        },
+        {
+          "anchor": "core/view.mjs#runView",
+          "status": "exact",
+          "line": 557,
+          "depth": 1
+        },
+        {
+          "anchor": "core/capture.mjs#captureMain",
+          "status": "exact",
+          "line": 138,
+          "depth": 2
+        }
+      ]
+    },
+    "core/capture.mjs#captureStep": {
+      "count": 2,
+      "prodCount": 2,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "bin/pg.mjs#main",
+          "status": "exact",
+          "line": 43,
+          "depth": 2
+        },
+        {
+          "anchor": "core/capture.mjs#captureMain",
+          "status": "exact",
+          "line": 138,
+          "depth": 1
+        }
+      ]
+    },
+    "core/probe.mjs#runOne": {
+      "count": 2,
+      "prodCount": 2,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "bin/pg.mjs#main",
+          "status": "exact",
+          "line": 39,
+          "depth": 2
+        },
+        {
+          "anchor": "core/probe.mjs#main",
+          "status": "exact",
+          "line": 93,
+          "depth": 1
+        }
+      ]
+    }
+  },
+  "twins": [],
+  "flows": [],
+  "flowLines": [],
+  "similar": [
+    {
+      "anchor": "core/hub.mjs#hubMain",
+      "similar": "bin/pg.mjs#main",
+      "score": 0.5
+    },
+    {
+      "anchor": "core/hub.mjs#hubMain",
+      "similar": "core/callers.mjs#main",
+      "score": 0.5
+    },
+    {
+      "anchor": "core/hub.mjs#hubMain",
+      "similar": "core/check.mjs#main",
+      "score": 0.5
+    }
+  ],
+  "solutions": [],
+  "warnings": [],
+  "violations": [],
+  "lines": [
+    "plan t0206-hub step 1: Add a user-level project graph knowledge hub for registry, solution recall, command logs and stats",
+    "base kept a8ee292 (use --rebase to move it)",
+    "modify/remove bin/pg.mjs#main (callers 0: 0 prod, 0 test: none)",
+    "modify/remove core/init.mjs#initProject (callers 2: 2 prod, 0 test: bin/pg.mjs#main, core/init.mjs#initMain)",
+    "modify/remove core/plan-cli.mjs#impact (callers 2: 2 prod, 0 test: bin/pg.mjs#main, core/plan-cli.mjs#planMain)",
+    "modify/remove core/check.mjs#runCheck (callers 6: 6 prod, 0 test: core/capture.mjs#captureStep, bin/pg.mjs#main, core/check.mjs#main, core/view.mjs#runView, core/capture.mjs#captureMain)",
+    "modify/remove core/capture.mjs#captureStep (callers 2: 2 prod, 0 test: bin/pg.mjs#main, core/capture.mjs#captureMain)",
+    "modify/remove core/probe.mjs#runOne (callers 2: 2 prod, 0 test: bin/pg.mjs#main, core/probe.mjs#main)",
+    "similar: bin/pg.mjs#main (name 0.50)",
+    "similar: core/callers.mjs#main (name 0.50)",
+    "similar: core/check.mjs#main (name 0.50)"
+  ],
+  "exitCode": 0,
+  "time": "2026-12-18T06:18:30.514Z"
+}

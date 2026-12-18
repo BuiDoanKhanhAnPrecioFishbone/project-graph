@@ -54,12 +54,18 @@ pg dups [--top N] [--include-twins]                      audit near-duplicate fu
 pg probe [--verbose] [--only P1,P3]                      run the project's probes on a throwaway clone
 pg callers <anchor> [--depth N] [--json]                 show callers up to depth 3
 pg sample [--seed N] [--n K]                             random call edges with their source line, to check by hand
+pg hub <register|list|forget|promote|solutions|stats>    manage the user-level knowledge hub
 ```
 
 Exit codes: 0 clean, 1 warnings, 3 a broken twin anchor or flow invariant, 2 a tool error. A project keeps its data in
 `.graph/`: see [docs/CONFIG.md](docs/CONFIG.md).
 
 `pg init` is offline and safe by default: it detects package and .NET stacks, writes matching graph presets, creates starter probes, indexes once, and prints the next plan/check commands. Use `--dry-run` to inspect the proposed configuration or `--force` to replace an existing graph configuration.
+
+The optional user-level hub lives at `PG_HOME` (or `~/.project-graph/`). It registers projects, stores promoted
+solutions, recalls them during `pg plan impact`, and records lightweight command timings in `log.jsonl`. Hub write
+failures are warnings and never change a graph command's exit code; set `"hub": false` in `graph.json` to disable hub
+solution recall for a project.
 
 ## License
 

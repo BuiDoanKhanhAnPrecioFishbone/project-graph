@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createProbeKit } from './probe-kit.mjs';
+import { appendHubLog, projectIdFor } from './hub.mjs';
 
 const PRODUCT_ROOT = join(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -57,6 +58,12 @@ async function runOne(root, probe, verbose) {
     const result = command(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), ...probeArgv(probe, cloneRoot)], PRODUCT_ROOT);
     const wallSeconds = Math.round((Date.now() - started) / 100) / 10;
     const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
+    const logResult = appendHubLog({
+      project: projectIdFor(root),
+      cmd: 'probe',
+      exit: result.status ?? 2,
+      ms: Date.now() - started,
+    }, { root });
     const summary = output.split(/\r?\n/)[0] ?? '';
     // A check prints its own time on the summary line; any other command (probe `command`) is timed by the wall clock.
     const reported = Number(/· ([\d.]+) s$/.exec(summary)?.[1]);
@@ -65,6 +72,7 @@ async function runOne(root, probe, verbose) {
     const expected = (probe.expect ?? []).every((pattern) => new RegExp(pattern).test(output));
     const forbidden = (probe.notExpect ?? []).some((pattern) => new RegExp(pattern).test(output));
     const reasons = [];
+    if (!logResult.ok) process.stdout.write(`! ${logResult.warning}\n`);
     if (result.status !== (probe.exit ?? 1)) reasons.push(`expected exit ${probe.exit ?? 1}, got ${result.status}`);
     if (!expected) reasons.push('an expected pattern is missing');
     if (forbidden) reasons.push('a forbidden pattern is present');
