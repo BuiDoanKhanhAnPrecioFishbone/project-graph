@@ -14,23 +14,34 @@ import { hookMain } from '../core/hook.mjs';
 import { main as viewMain } from '../core/view.mjs';
 import { initMain } from '../core/init.mjs';
 import { hubMain } from '../core/hub.mjs';
+import { suggestProbes } from '../core/probe-suggest.mjs';
+import { installMain, versionInfo } from '../core/install.mjs';
+import { skillInstallMain } from '../core/skill-install.mjs';
 
 export function usage() {
   return [
-    'Usage: pg <init|check|dups|callers|probe|sample|plan|capture|hook|view|hub|view-probe> [options]',
-    '  pg init [--root DIR] [--dry-run] [--force]',
+    'Usage: pg <init|check|dups|callers|probe|sample|plan|capture|hook|view|hub|install|skill|view-probe> [options]',
+    '  pg init [--root DIR] [--dry-run] [--force] [--probes]',
     '  pg check [--root DIR] [--base REF] [--plan ID] [--step N] [--json]',
     '  pg dups [--root DIR] [--top N] [--min-body X] [--include-twins]',
     '  pg probe [--root DIR] [--verbose] [--only P1,P3]',
+    '  pg probe suggest [--root DIR]',
     '  pg sample [--root DIR] [--seed N] [--n K] [--via KIND]',
     '  pg callers <anchor> [--depth N] [--root DIR] [--json]',
     '  pg view [--format html|md] [--full] [--plan ID] [--step N] [--base REF] [--root DIR] [--out FILE]',
     '  pg hub <register|list|forget|promote|solutions|stats> [options]',
+    '  pg install',
+    '  pg skill install [--target claude|copilot|both]',
   ].join('\n');
 }
 
 export async function main(argv = process.argv.slice(2)) {
   const [command, ...args] = argv;
+  if (command === '--version' || command === '-v' || command === 'version') {
+    const info = versionInfo();
+    process.stdout.write(`pg ${info.version} (${info.sha})\n`);
+    return 0;
+  }
   if (!command || command === '--help' || command === '-h') {
     process.stdout.write(`${usage()}\n`);
     return 0;
@@ -38,7 +49,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (command === 'init') return initMain(args);
   if (command === 'check') return checkMain(args);
   if (command === 'dups') return dupsMain(args);
-  if (command === 'probe') return probeMain(args);
+  if (command === 'probe' && args[0] !== 'suggest') return probeMain(args);
   if (command === 'sample') return sampleMain(args);
   if (command === 'callers') return callersMain(args);
   if (command === 'plan') return planMain(args);
@@ -46,6 +57,26 @@ export async function main(argv = process.argv.slice(2)) {
   if (command === 'hook') return hookMain(args);
   if (command === 'view') return viewMain(args);
   if (command === 'hub') return hubMain(args);
+  if (command === 'install') {
+    const result = await installMain(args);
+    process.stdout.write(`installed ${result.version} (${result.sha}) -> ${result.target}\n`);
+    process.stdout.write(`current: ${result.current.mode} ${result.current.path}\n`);
+    return 0;
+  }
+  if (command === 'skill' && args[0] === 'install') {
+    await skillInstallMain(args.slice(1));
+    return 0;
+  }
+  if (command === 'probe' && args[0] === 'suggest') {
+    let root = process.cwd();
+    for (let index = 1; index < args.length; index++) {
+      if (args[index] === '--root') root = args[++index] ?? '';
+      else throw new Error(`unknown probe suggest argument: ${args[index]}`);
+    }
+    const result = await suggestProbes({ root });
+    process.stdout.write(`${result.results.join('\n')}${result.results.length ? '\n' : ''}`);
+    return result.probes.length ? 0 : 1;
+  }
   if (command === 'view-probe') {
     const rootIndex = args.indexOf('--root');
     const root = rootIndex >= 0 ? args[rootIndex + 1] : process.cwd();

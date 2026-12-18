@@ -9,6 +9,8 @@ import { DEFAULT_CONFIG, matchesGlob, readJsonIfPresent } from './config.mjs';
 import { auditDuplicates } from './dups.mjs';
 import { createLocalEngine } from './engine-local.mjs';
 import { registerProject } from './hub.mjs';
+import { loadPresets } from './presets.mjs';
+import { suggestProbes } from './probe-suggest.mjs';
 
 const CODE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.cs'];
 const OUTPUT_DIRECTORIES = new Set(['dist', 'out', 'build', '.next', 'coverage', 'public']);
@@ -95,7 +97,7 @@ function generatedDupExcludes(walked) {
   return [...generated].map(([pattern, evidence]) => ({ pattern, evidence }));
 }
 
-export function detectStacks(root) {
+export function detectStacks(root, { includeHub = true } = {}) {
   const walked = walk(root);
   const files = repositoryFiles(root, walked);
   const packages = packageFiles(root, walked);
@@ -172,18 +174,25 @@ export function detectStacks(root) {
   }
   if (existingDirectories.has('src/pages')) pageGlobs.push('src/pages/**');
 
+  const presetBundle = loadPresets({
+    root,
+    stacks: [...stacks].map(([id]) => id),
+    includeHub,
+  });
   const config = {
-    engine: 'local',
-    codeExtensions: CODE_EXTENSIONS.filter((extension) => files.some((file) => extname(file).toLowerCase() === extension)),
-    exclude,
-    testGlobs,
-    pageGlobs,
+    ...presetBundle.config,
+    codeExtensions: presetBundle.config.codeExtensions
+      .filter((extension) => files.some((file) => extname(file).toLowerCase() === extension)),
+    exclude: [...new Set([...presetBundle.config.exclude, ...exclude])],
+    testGlobs: [...new Set([...presetBundle.config.testGlobs, ...testGlobs])]
+      .filter((glob) => files.some((file) => matchesGlob(file, [glob]))),
+    pageGlobs: [...new Set([...presetBundle.config.pageGlobs, ...pageGlobs])],
     dup: {
-      minLines: 4,
-      bodyThreshold: 0.75,
-      shapeThreshold: 0.9,
-      nameBodyThreshold: 0.45,
-      exclude: generatedExcludes.map(({ pattern }) => pattern),
+      ...presetBundle.config.dup,
+      exclude: [...new Set([
+        ...(presetBundle.config.dup?.exclude ?? []),
+        ...generatedExcludes.map(({ pattern }) => pattern),
+      ])],
     },
     plugins: [],
     repo: basename(resolve(root)),
@@ -196,6 +205,8 @@ export function detectStacks(root) {
     packageFiles: packages.map(({ path }) => path),
     testProjectDirs,
     generatedExcludes,
+    presetSources: presetBundle.applied,
+    presetValueSources: presetBundle.sources,
   };
 }
 
@@ -239,16 +250,18 @@ function formatExclusionEvidence(evidence) {
   return `${examples.join('; ')}${remaining ? `; (+${remaining} more)` : ''}`;
 }
 
-export function formatInitSummary({ root, detection, indexStats, symbols, graph, duplicates, graphGitignore, durationMs, hubWarning }) {
+export function formatInitSummary({ root, detection, indexStats, symbols, graph, duplicates, graphGitignore, durationMs, hubWarning, probeResults = [] }) {
   const lines = [
     `pg init · ${root} · ${(durationMs / 1000).toFixed(1)} s`,
     `indexed: ${indexStats.files} files (${indexStats.parsed} parsed, ${indexStats.cached} cached) · ${symbols.length} symbols · ${symbols.filter((symbol) => symbol.kind === 'Route').length} routes · ${(graph.edges ?? []).filter((edge) => edge.kind === 'CALLS').length} call edges`,
     `stacks: ${detection.stacks.length ? detection.stacks.map((stack) => `${stack.id} [${stack.evidence.join('; ')}]`).join(', ') : 'none detected'}`,
+    `presets: ${detection.presetSources?.map(({ stack, source }) => `${stack} (${source})`).join(', ') || 'base (built-in)'}`,
     `generated dup excludes: ${detection.generatedExcludes.length
       ? detection.generatedExcludes.map(({ pattern, evidence }) => `${pattern} [${formatExclusionEvidence(evidence)}]`).join(', ')
       : 'none'}`,
     `graph gitignore: ${graphGitignore.wrote ? 'wrote' : 'kept'} ${graphGitignore.path} (out/)`,
     `hidden twin pairs: ${duplicates.hiddenTwinPairs ?? 0}`,
+    ...(probeResults.length ? probeResults : []),
     'top duplicates:',
   ];
   lines.push(...duplicates.slice(0, 5).map(formatDuplicateSummary));
@@ -262,7 +275,7 @@ export function formatInitSummary({ root, detection, indexStats, symbols, graph,
   return lines.join('\n');
 }
 
-export async function initProject({ root = process.cwd(), dryRun = false, force = false } = {}) {
+export async function initProject({ root = process.cwd(), dryRun = false, force = false, probes = false } = {}) {
   const resolvedRoot = resolve(root);
   const graphPath = join(resolvedRoot, '.graph', 'graph.json');
   if (existsSync(graphPath) && !force && !dryRun) {
@@ -283,6 +296,11 @@ export async function initProject({ root = process.cwd(), dryRun = false, force 
   const graph = await engine.projectGraph();
   const twins = readJsonIfPresent(join(resolvedRoot, '.graph', 'twins.json'), { groups: [], distinct: [] });
   const duplicates = auditDuplicates(symbols, detection.config, twins);
+  const probeResult = probes ? await suggestProbes({
+    root: resolvedRoot,
+    config: detection.config,
+    detection,
+  }) : null;
   const result = {
     root: resolvedRoot,
     detection,
@@ -293,6 +311,8 @@ export async function initProject({ root = process.cwd(), dryRun = false, force 
     duplicates,
     graphGitignore,
     dryRun: false,
+    probeResults: probeResult?.results ?? [],
+    probes: probeResult?.probes ?? [],
   };
   try {
     result.hubProject = registerProject({ root: resolvedRoot, stacks: detection.stacks });
@@ -304,7 +324,7 @@ export async function initProject({ root = process.cwd(), dryRun = false, force 
 }
 
 function parseInitArgs(argv) {
-  const args = { root: process.cwd(), dryRun: false, force: false };
+  const args = { root: process.cwd(), dryRun: false, force: false, probes: false };
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
     if (arg === '--root') {
@@ -312,6 +332,7 @@ function parseInitArgs(argv) {
       args.root = argv[++index];
     } else if (arg === '--dry-run') args.dryRun = true;
     else if (arg === '--force') args.force = true;
+    else if (arg === '--probes') args.probes = true;
     else throw new Error(`unknown argument ${arg}`);
   }
   return args;

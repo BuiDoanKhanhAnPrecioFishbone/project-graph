@@ -1,0 +1,138 @@
+{
+  "id": "t0207-libraries",
+  "goal": "Add stack and probe libraries plus stable installation and agent skill setup.",
+  "base": "main",
+  "steps": [
+    {
+      "n": 1,
+      "delta": {
+        "add": [
+          "core/presets.mjs#readPreset",
+          "core/presets.mjs#projectSource",
+          "core/presets.mjs#union",
+          "core/presets.mjs#mergePreset",
+          "core/presets.mjs#presetHome",
+          "core/presets.mjs#loadPresets",
+          "core/presets.mjs#builtInPreset"
+        ],
+        "modify": [
+          "core/init.mjs#detectStacks",
+          "core/init.mjs#initProject",
+          "core/init.mjs#formatInitSummary",
+          "core/init.mjs#parseInitArgs"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "core/init.mjs#detectStacks"
+      ]
+    },
+    {
+      "n": 2,
+      "delta": {
+        "add": [
+          "core/hook.mjs#hookCommand",
+          "core/hook.mjs#installHook",
+          "core/hub.mjs#genericPresetEntry",
+          "core/hub.mjs#presetExtras",
+          "core/hub.mjs#keep",
+          "core/hub.mjs#learnPreset",
+          "core/presets.mjs#hubPresetPath"
+        ],
+        "modify": [
+          "core/hub.mjs#hubMain",
+          "core/hook.mjs#hookMain",
+          "core/init.mjs#initProject",
+          "bin/pg.mjs#main"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "core/hub.mjs#hubRoot",
+        "core/hub.mjs#registerProject",
+        "core/init.mjs#detectStacks"
+      ]
+    },
+    {
+      "n": 3,
+      "delta": {
+        "add": [
+          "core/probe-suggest.mjs#command",
+          "core/probe-suggest.mjs#git",
+          "core/probe-suggest.mjs#copyAsGit",
+          "core/probe-suggest.mjs#resultJson",
+          "core/probe-suggest.mjs#satisfies",
+          "core/probe-suggest.mjs#probeSource",
+          "core/probe-suggest.mjs#verifyProbe",
+          "core/probe-suggest.mjs#renderProbeModule",
+          "core/probe-suggest.mjs#suggestProbes",
+          "probes/lib/index.mjs#sourceSymbols",
+          "probes/lib/index.mjs#javascriptFunction",
+          "probes/lib/index.mjs#editFunctionSource",
+          "probes/lib/index.mjs#functionAnchor",
+          "probes/lib/speed.mjs#generate",
+          "probes/lib/callers.mjs#generate",
+          "probes/lib/route.mjs#generate",
+          "probes/lib/duplicate.mjs#generate",
+          "probes/lib/new-surface.mjs#generate",
+          "probes/lib/twin.mjs#generate"
+        ],
+        "modify": [
+          "core/init.mjs#initProject",
+          "bin/pg.mjs#main"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "core/probe-kit.mjs#copyFunction",
+        "core/probe-kit.mjs#insertInFunction",
+        "core/engine-local.mjs#createLocalEngine",
+        "core/probe.mjs#main"
+      ]
+    },
+    {
+      "n": 4,
+      "delta": {
+        "add": [
+          "core/install.mjs#gitSha",
+          "core/install.mjs#cleanProduct",
+          "core/install.mjs#pointCurrent",
+          "core/install.mjs#writeShim",
+          "core/install.mjs#installHome",
+          "core/install.mjs#versionInfo",
+          "core/install.mjs#installMain",
+          "core/install.mjs#installedCliPath"
+        ],
+        "modify": [
+          "bin/pg.mjs#usage",
+          "bin/pg.mjs#main"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "core/hub.mjs#hubRoot",
+        "core/hook.mjs#hookMain"
+      ]
+    },
+    {
+      "n": 5,
+      "delta": {
+        "add": [
+          "core/skill-install.mjs#agentHome",
+          "core/skill-install.mjs#installedSkill",
+          "core/skill-install.mjs#isLink",
+          "core/skill-install.mjs#installSkill",
+          "core/skill-install.mjs#skillInstallMain"
+        ],
+        "modify": [
+          "bin/pg.mjs#usage",
+          "bin/pg.mjs#main"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "core/hub.mjs#hubRoot"
+      ]
+    }
+  ]
+}

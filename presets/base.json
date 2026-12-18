@@ -1,0 +1,18 @@
+{
+  "engine": "local",
+  "codeExtensions": [".cs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
+  "exclude": [".graph/**", "docs/**", "**/*.md", "**/node_modules/**"],
+  "testGlobs": ["**/tests/**", "**/*.test.*", "**/test/**", "**/*.spec.*", "**/__tests__/**"],
+  "pageGlobs": [],
+  "dup": {
+    "minLines": 4,
+    "bodyThreshold": 0.75,
+    "shapeThreshold": 0.9,
+    "nameBodyThreshold": 0.45,
+    "exclude": []
+  },
+  "hook": {
+    "stop": "warnings",
+    "timeoutSeconds": 90
+  }
+}

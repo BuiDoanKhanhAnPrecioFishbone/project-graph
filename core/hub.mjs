@@ -13,6 +13,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { detectStacks } from './init.mjs';
+import { hubPresetPath } from './presets.mjs';
 
 export const DEFAULT_LOG_ROTATE_BYTES = 5 * 1024 * 1024;
 const STACK_REFRESH_MS = 86_400_000;
@@ -232,6 +233,69 @@ export function forgetProject(id, home = hubRoot()) {
   atomicWrite(projectsPath(home), { projects: next });
 }
 
+function genericPresetEntry(entry) {
+  const value = String(entry);
+  return value.startsWith('**/') || !value.includes('/');
+}
+
+function presetExtras(current, baseline) {
+  const extras = {};
+  for (const key of ['codeExtensions', 'exclude', 'testGlobs', 'pageGlobs']) {
+    const values = [...new Set((current?.[key] ?? []).filter((entry) =>
+      !(baseline?.[key] ?? []).includes(entry)))];
+    if (values.length) extras[key] = values;
+  }
+  const dup = [...new Set((current?.dup?.exclude ?? []).filter((entry) =>
+    !(baseline?.dup?.exclude ?? []).includes(entry)))];
+  if (dup.length) extras.dup = { exclude: dup };
+  return extras;
+}
+
+export function learnPreset({ root = process.cwd() } = {}) {
+  const resolvedRoot = resolve(root);
+  const project = registerProject({ root: resolvedRoot });
+  const current = readJson(join(resolvedRoot, '.graph', 'graph.json'), {});
+  const detection = detectStacks(resolvedRoot, { includeHub: false });
+  const lines = [];
+  for (const stack of detection.stacks.map((item) => item.id)) {
+    const extras = presetExtras(current, detection.config);
+    const skipped = [];
+    const keep = (values, label) => (values ?? []).filter((entry) => {
+      if (genericPresetEntry(entry)) return true;
+      skipped.push(`skipped (project path): ${entry}`);
+      return false;
+    });
+    for (const key of ['codeExtensions', 'exclude', 'testGlobs', 'pageGlobs']) {
+      if (extras[key]) extras[key] = keep(extras[key], key);
+    }
+    if (extras.dup?.exclude) extras.dup.exclude = keep(extras.dup.exclude, 'dup.exclude');
+    const hasExtras = Object.values(extras).some((value) =>
+      Array.isArray(value) ? value.length : Object.values(value ?? {}).some((list) => list.length));
+    if (hasExtras) {
+      const path = hubPresetPath(stack);
+      const existing = readJson(path, {});
+      const merged = { ...existing, source: project.id };
+      for (const key of ['codeExtensions', 'exclude', 'testGlobs', 'pageGlobs']) {
+        merged[key] = [...new Set([...(existing[key] ?? []), ...(extras[key] ?? [])])];
+        if (!merged[key].length) delete merged[key];
+      }
+      if (extras.dup?.exclude?.length) {
+        merged.dup = {
+          ...(existing.dup ?? {}),
+          exclude: [...new Set([...(existing.dup?.exclude ?? []), ...extras.dup.exclude])],
+        };
+      }
+      atomicWrite(path, merged);
+      lines.push(`learned preset ${stack} (${project.id})`);
+    } else {
+      lines.push(`learned preset ${stack}: no generic extras`);
+    }
+    lines.push(...skipped);
+  }
+  if (!detection.stacks.length) lines.push('skipped preset learn: no detected stacks');
+  return { project, lines };
+}
+
 function formatProject(project) {
   const missing = existsSync(project.root) ? '' : ' · missing';
   return `${project.id} · ${project.root} · ${project.stacks?.join(',') || 'none'} · ${project.lastSeenAt ?? 'n/a'}${missing}`;
@@ -316,6 +380,11 @@ export function hubMain(argv = process.argv.slice(2)) {
     return index >= 0 ? args[index + 1] : fallback;
   };
   const root = option('--root', process.cwd());
+  if (action === 'preset' && args[0] === 'learn') {
+    const result = learnPreset({ root });
+    process.stdout.write(`${result.lines.join('\n')}${result.lines.length ? '\n' : ''}`);
+    return 0;
+  }
   if (action === 'register') {
     const project = registerProject({ root, id: option('--id') });
     process.stdout.write(`${formatProject(project)}\n`);

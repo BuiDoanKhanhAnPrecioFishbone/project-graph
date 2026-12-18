@@ -1,0 +1,4 @@
+{
+  "codeExtensions": [".cs"],
+  "exclude": ["**/bin/**", "**/obj/**"]
+}

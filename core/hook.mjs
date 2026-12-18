@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readGraphConfig } from './config.mjs';
 import { baseFor } from './base.mjs';
+import { installHome } from './install.mjs';
 
 function graphRoot(start) {
   let current = resolve(start);
@@ -22,7 +23,40 @@ function git(root, args) {
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
-export async function hookMain() {
+function hookCommand(home = installHome()) {
+  return `node ${join(home, 'bin', 'pg.mjs')} hook stop`;
+}
+
+export function installHook({ root = process.cwd(), home = installHome() } = {}) {
+  const path = join(resolve(root), '.claude', 'settings.json');
+  mkdirSync(dirname(path), { recursive: true });
+  let settings = {};
+  if (existsSync(path)) settings = JSON.parse(readFileSync(path, 'utf8'));
+  settings.hooks ??= {};
+  const stop = Array.isArray(settings.hooks.Stop) ? settings.hooks.Stop : [];
+  const command = hookCommand(home);
+  const entry = {
+    hooks: [{ type: 'command', command, timeout: 120 }],
+  };
+  const next = stop.filter((item) => !item?.hooks?.some((hook) =>
+    typeof hook?.command === 'string' && /\bpg(?:\.mjs)?\b.*\bhook\s+stop\b/.test(hook.command)));
+  next.push(entry);
+  settings.hooks.Stop = next;
+  writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`);
+  return { path, command, changed: JSON.stringify(stop) !== JSON.stringify(next) };
+}
+
+export async function hookMain(argv = process.argv.slice(2)) {
+  if (argv[0] === 'install') {
+    let root = process.cwd();
+    for (let index = 1; index < argv.length; index++) {
+      if (argv[index] === '--root') root = argv[++index] ?? '';
+      else throw new Error(`unknown hook argument: ${argv[index]}`);
+    }
+    const result = installHook({ root });
+    process.stdout.write(`hook Stop: ${result.path} · ${result.command}\n`);
+    return 0;
+  }
   let input;
   try {
     input = JSON.parse(readFileSync(0, 'utf8'));

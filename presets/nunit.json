@@ -1,0 +1,3 @@
+{
+  "testGlobs": ["**/tests/**", "**/test/**"]
+}

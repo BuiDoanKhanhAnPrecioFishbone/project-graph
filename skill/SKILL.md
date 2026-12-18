@@ -31,3 +31,10 @@ The user-level knowledge hub is stored at `PG_HOME` (or `~/.project-graph/`). `p
 `graph.json` sets `"hub": false`; and `pg hub stats` reports timing and gate measures. The first `pg check`
 registers the project in the hub. Hub writes are ancillary: if the hub is unavailable, the graph command keeps its
 original exit code and prints one warning.
+
+After changing an indexer or plugin, diff its symbols against the previous version and read what was lost.
+A probe needs a fail proof; never loosen a probe limit to make it pass.
+Solution recall matches whole tokens.
+Tenant or cloud exporters are GET-only: read schemas, never items, and redact before anyone else reads the output.
+Resolve only findings on your own plan and changed files.
+For a new project run `pg init --probes`, then `pg hook install`, then `pg hub promote` for proven solutions.
