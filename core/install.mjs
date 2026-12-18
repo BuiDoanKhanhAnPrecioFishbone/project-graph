@@ -62,7 +62,8 @@ async function writeShim(home) {
     "  const pointer = JSON.parse(readFileSync(join(home, 'current.json'), 'utf8'));",
     "  target = join(pointer.path, 'bin', 'pg.mjs');",
     '}',
-    'await import(pathToFileURL(target).href);',
+    'const cli = await import(pathToFileURL(target).href);',
+    'process.exitCode = await cli.main(process.argv.slice(2));',
     '',
   ].join('\n');
   await mkdir(join(home, 'bin'), { recursive: true });
