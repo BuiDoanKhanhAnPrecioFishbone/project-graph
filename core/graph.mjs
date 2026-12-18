@@ -69,6 +69,33 @@ function symbolFor(facts, name, className = null) {
     symbol.name === name && (!className || symbol.className === className));
 }
 
+function routeHandlerSymbols(route, fact, byFile, options) {
+  const handler = String(route.handler ?? '');
+  const separator = handler.indexOf('#');
+  if (separator >= 0) {
+    const file = handler.slice(0, separator).replaceAll('\\', '/');
+    const name = handler.slice(separator + 1);
+    const targetFact = byFile.get(file);
+    let candidates = name === 'default'
+      ? (targetFact?.symbols ?? []).filter((symbol) => symbol.isExported || symbol.cjsExported)
+      : symbolFor(targetFact, name);
+    if (name === 'default' && candidates.length > 1) {
+      candidates = candidates.filter((symbol) => symbol.cjsExported);
+    }
+    return candidates;
+  }
+  const imports = new Map();
+  for (const item of fact.imports ?? []) {
+    const targetFile = resolveImport(fact.filePath, item.from, options);
+    if (targetFile) imports.set(item.local, { ...item, targetFile });
+  }
+  const imported = imports.get(handler);
+  if (imported) {
+    return symbolFor(byFile.get(imported.targetFile), imported.imported);
+  }
+  return symbolFor(fact, handler);
+}
+
 function sourceSymbol(fact, enclosing) {
   if (!enclosing) return null;
   const [className, name] = enclosing.includes('.') ? enclosing.split(/\.(?=[^.]+$)/) : [null, enclosing];
@@ -135,15 +162,7 @@ function buildTsEdges(facts, options, edges, unresolved) {
       else unresolved.set(fact.filePath, (unresolved.get(fact.filePath) ?? 0) + 1);
     }
     for (const route of fact.symbols?.filter((symbol) => symbol.kind === 'Route') ?? []) {
-      const imported = imports.get(route.handler);
-      let candidates;
-      if (imported) {
-        const targetFile = resolveImport(fact.filePath, imported.from, options);
-        const targetFact = byFile.get(targetFile);
-        candidates = symbolFor(targetFact, imported.imported);
-      } else {
-        candidates = symbolFor(fact, route.handler);
-      }
+      const candidates = routeHandlerSymbols(route, fact, byFile, options);
       if (candidates?.length === 1) addEdge(edges, {
         kind: 'HANDLES', from: anchorOf(route), to: anchorOf(candidates[0]), status: 'exact',
       });
@@ -276,7 +295,8 @@ export function buildProjectGraph(facts, options = {}) {
   const files = options.files ?? new Set(facts.map((fact) => fact.filePath));
   const edges = [];
   const unresolvedByFile = new Map(facts.map((fact) => [fact.filePath, 0]));
-  const tsFacts = facts.filter((fact) => TS_EXTENSIONS.includes(extname(fact.filePath)));
+  const tsFacts = facts.filter((fact) => TS_EXTENSIONS.includes(extname(fact.filePath)) ||
+    fact.metadata?.language === 'ts');
   const csFacts = facts.filter((fact) => extname(fact.filePath) === '.cs');
   const focusNames = new Set((options.focusAnchors ?? []).map((anchor) => String(anchor).split('#').at(-1)?.split('.').at(-1)).filter(Boolean));
   buildTsEdges(tsFacts, { ...options, files, focusNames }, edges, unresolvedByFile);

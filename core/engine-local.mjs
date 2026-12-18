@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { extname, join, relative } from 'node:path';
+import { basename, extname, join, relative } from 'node:path';
 import { normalizeNewlines } from './lex.mjs';
 import { matchesGlob } from './config.mjs';
 import * as csharp from '../plugins/lang-csharp/index.mjs';
@@ -38,6 +38,16 @@ function gitFiles(root, config) {
     .sort();
 }
 
+function gitFunctionJsonFiles(root) {
+  const result = spawnSync('git', ['-C', root, 'ls-files', '--cached', '--others', '--exclude-standard'], {
+    encoding: 'utf8', windowsHide: true,
+  });
+  if (result.status !== 0) return [];
+  return result.stdout.split(/\r?\n/).filter(Boolean)
+    .filter((rel) => basename(rel) === 'function.json')
+    .sort();
+}
+
 function routeMatches(route, method, path) {
   if (!['any', '*', method.toLowerCase()].includes(String(route.method).toLowerCase())) return false;
   const actual = route.name.split('/').filter(Boolean);
@@ -68,14 +78,23 @@ export function createLocalEngine({ root = process.cwd(), config = {}, plugins =
   let indexMode = 'none';
   let indexStats = { files: 0, parsed: 0, cached: 0 };
   const get = (rel) => facts.get(rel)?.symbols ?? [];
-  const allFiles = () => gitFiles(root, { ...config, codeExtensions: config.codeExtensions ?? plugins.flatMap((p) => p.extensions) });
+  const allFiles = () => [...new Set([
+    ...gitFiles(root, { ...config, codeExtensions: config.codeExtensions ?? plugins.flatMap((p) => p.extensions) }),
+    ...gitFunctionJsonFiles(root),
+  ])].sort();
   const index = async (files = allFiles(), mode = 'all') => {
+    const functionJsonFiles = files.filter((file) => basename(file) === 'function.json');
+    const codeFiles = files.filter((file) => basename(file) !== 'function.json');
     const indexed = indexFiles({
-      root, files, plugins, read: (rel) => read(root, rel), sanitizeFn, mode,
+      root, files: codeFiles, plugins, read: (rel) => read(root, rel), sanitizeFn, mode,
     });
     facts.clear();
     for (const [rel, value] of indexed.facts) facts.set(rel, value);
-    indexStats = indexed.stats;
+    for (const rel of functionJsonFiles) {
+      const raw = read(root, rel);
+      facts.set(rel, typescript.functionJsonFacts(rel, raw, root));
+    }
+    indexStats = { ...indexed.stats, files: indexed.stats.files + functionJsonFiles.length, parsed: indexed.stats.parsed + functionJsonFiles.length };
     indexMode = mode;
     return indexStats;
   };

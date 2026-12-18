@@ -3324,6 +3324,38 @@ test('js stack: Azure Functions routes create HANDLES edges for imported and inl
   } finally { await closeFixture(f); }
 });
 
+test('js stack: function.json routes use host prefixes and HANDLES their script exports', async () => {
+  const f = await graphFixture({
+    fileName: 'host.json',
+    source: JSON.stringify({ extensions: { http: { routePrefix: 'functions' } } }),
+    extraFiles: {
+      'api/items/function.json': JSON.stringify({
+        scriptFile: './handler.js',
+        entryPoint: 'listItems',
+        bindings: [{ type: 'httpTrigger', direction: 'in', name: 'req', methods: ['get'], route: 'items/{id}' }],
+      }),
+      'api/items/handler.js': 'export function listItems() { return []; }\n',
+      'api/health/function.json': JSON.stringify({
+        bindings: [{ type: 'httpTrigger', direction: 'in', name: 'req' }],
+      }),
+      'api/health/index.js': 'module.exports = function health() { return []; };\n',
+    },
+  });
+  try {
+    const engine = createLocalEngine({
+      root: f.root,
+      config: { codeExtensions: ['.js'], exclude: [], testGlobs: [] },
+    });
+    const graph = await engine.projectGraph();
+    assert.ok(graph.edges.some((edge) =>
+      edge.kind === 'HANDLES' && edge.from === 'GET /functions/items/{id}' &&
+      edge.to === 'api/items/handler.js#listItems'));
+    assert.ok(graph.edges.some((edge) =>
+      edge.kind === 'HANDLES' && edge.from === 'ANY /functions/health' &&
+      edge.to === 'api/health/index.js#health'));
+  } finally { await closeFixture(f); }
+});
+
 test('js stack: route anchors with missing methods resolve as all methods', async () => {
   const f = await graphFixture({
     fileName: 'api.js',

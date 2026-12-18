@@ -5,10 +5,12 @@
 //   2. UI functions named by the overlay (a function declaration or a `const name = ... =>`), and the imports of their file.
 // The whole UI is never crawled. Dynamic URLs and non-literal fetch targets are returned as unresolved, not guessed.
 
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, basename, join, relative, resolve } from 'node:path';
 import { indexFile, splitTopLevel, squish, sanitize } from '../../core/lex.mjs';
 
 export const id = 'ts';
-export const version = '14';
+export const version = '15';
 export const extensions = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'];
 
 const tokens = (text) => [...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((match) => match[0]);
@@ -180,6 +182,7 @@ function cjsExports(raw) {
   }
   for (const match of raw.matchAll(/(?:module\.)?exports\.([A-Za-z_$][\w$]*)\s*=/g)) names.add(match[1]);
   for (const match of raw.matchAll(/module\.exports\s*=\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/g)) names.add(match[1]);
+  if (/module\.exports\s*=\s*(?:async\s+)?function\s*\(/.test(raw)) names.add('default');
   for (const match of raw.matchAll(/(?:module\.)?exports\.[A-Za-z_$][\w$]*\s*=\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/g)) names.add(match[1]);
   return names;
 }
@@ -474,6 +477,73 @@ function routeHandlerName(path) {
   return `${clean || 'route'}Handler`;
 }
 
+function functionJsonPrefix(root, rel) {
+  if (!root) return 'api';
+  const rootAbs = resolve(root);
+  let dir = resolve(root, dirname(rel));
+  while (dir.startsWith(rootAbs)) {
+    const hostPath = join(dir, 'host.json');
+    if (existsSync(hostPath)) {
+      try {
+        const host = JSON.parse(readFileSync(hostPath, 'utf8'));
+        return String(host.extensions?.http?.routePrefix ?? 'api').replace(/^\/+|\/+$/g, '');
+      } catch {
+        return 'api';
+      }
+    }
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return 'api';
+}
+
+function functionJsonPath(root, rel, scriptFile) {
+  const base = dirname(rel);
+  const candidate = resolve(root ?? '.', base, scriptFile || 'index.js');
+  return relative(resolve(root ?? '.'), candidate).replaceAll('\\', '/');
+}
+
+export function functionJsonFacts(rel, raw, root) {
+  if (basename(rel) !== 'function.json') return { symbols: [], imports: [], callSites: [] };
+  let definition;
+  try {
+    definition = JSON.parse(raw);
+  } catch {
+    return { symbols: [], imports: [], callSites: [] };
+  }
+  const trigger = (definition.bindings ?? []).find((binding) =>
+    binding && binding.type === 'httpTrigger' && (binding.direction ?? 'in') === 'in');
+  if (!trigger) return { symbols: [], imports: [], callSites: [] };
+  const prefix = functionJsonPrefix(root, rel);
+  const route = String(trigger.route || basename(dirname(rel))).replace(/^\/+|\/+$/g, '');
+  const name = `/${[prefix, route].filter(Boolean).join('/')}`;
+  const methods = Array.isArray(trigger.methods) && trigger.methods.length
+    ? trigger.methods.map((method) => String(method).toUpperCase())
+    : ['ANY'];
+  const modulePath = functionJsonPath(root, rel, definition.scriptFile);
+  const handler = `${modulePath}#${definition.entryPoint || 'default'}`;
+  const lines = raw.split(/\r?\n/).length;
+  const symbols = methods.map((method) => ({
+    name,
+    kind: 'Route',
+    method,
+    filePath: rel,
+    startLine: 1,
+    endLine: lines,
+    lines,
+    handler,
+    bodyTokens: [],
+    bodyShapeTokens: [],
+  }));
+  return {
+    symbols,
+    imports: [],
+    callSites: [],
+    metadata: { language: 'ts', functionJson: true, definition },
+  };
+}
+
 function routeSymbols(rel, raw, code, F) {
   const routes = [];
   const inlineFunctions = [];
@@ -593,6 +663,17 @@ export function indexTs(rel, raw) {
     const b = functionBodyOpen(code, F, close);
     if (code[b] !== '{') continue;
     functions.push({ name: m[1], file: rel, body: [b, F.braceMatch[b]], line: F.lineOf(m.index), endLine: F.lineOf(F.braceMatch[b]) });
+  }
+  for (const m of code.matchAll(/(?:^|\n)\s*module\.exports\s*=\s*(?:async\s+)?function\s*\(/g)) {
+    const open = code.indexOf('(', m.index);
+    const close = open >= 0 ? F.parenMatch[open] : -1;
+    if (close < 0) continue;
+    const bodyOpen = functionBodyOpen(code, F, close);
+    if (bodyOpen < 0 || F.braceMatch[bodyOpen] < 0) continue;
+    functions.push({
+      name: 'default', file: rel, body: [bodyOpen, F.braceMatch[bodyOpen]],
+      line: F.lineOf(m.index), endLine: F.lineOf(F.braceMatch[bodyOpen]),
+    });
   }
   for (const m of code.matchAll(/(?:^|\n)\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*/g)) {
     const nameOffset = m.index + m[0].lastIndexOf(m[1]);
