@@ -13,8 +13,8 @@ Every phase ends at a gate. The next phase starts only when the gate is met. The
 | 2. Own engine (done) | `CALLS`, `HANDLES` and `IMPORTS` edges; a per-file content-hash cache; `check` shows the callers of changed symbols | Callers are right on probes; no third-party indexer in the loop |
 | 3. Full loop (done) | `plan` with an impact block, `capture`, an agent skill (SKILL.md, Claude Code hooks), brief templates for worker agents | One real feature of the pilot goes through plan, check and capture |
 | 4. View (done, gate revised) | `pg view`: one step's delta as a static page (people) and as Markdown (agents): plan against actual, warnings, callers, look-alikes, changed code | Planned gate: reviewing a step in the UI is faster than reading its diff. Measured with agents: same accuracy and time as the diff, 15% cheaper (see below) |
-| 5. Second project (next) | A different stack: new language plugin, presets, solution recall from the pilot | Set-up in under a day; at least one solution reused |
-| 6. Knowledge hub | User-level `~/.project-graph/` (project list, solution library, check log), probe and preset libraries, packaging | A third project set up in under an hour |
+| 5. Second project (done) | A different stack: new language plugin, presets, solution recall from the pilot | Set-up in under a day; at least one solution reused |
+| 6. Knowledge hub (next) | User-level `~/.project-graph/` (project list, solution library, check log), probe and preset libraries, packaging | A third project set up in under an hour |
 
 ## Where things live
 
@@ -76,6 +76,40 @@ The gate was measured with agents instead of people.
   - caller warnings on test helpers draw agents away from real defects;
   - a defect inside a helper that is new in the same step is invisible to both arms;
   - the human version of the gate is not measured.
+
+## Phase 5 result
+
+**The second project's stack:**
+- a React + Vite site in plain JavaScript;
+- CommonJS tools;
+- Azure Functions in both the v4 model and the `function.json` model;
+- a content back end in SharePoint lists, driven by Power Automate flows and a Copilot Studio agent.
+
+**Set-up time.** `pg init` indexed the project in 3.3 s. Tuned configuration, mirror twins (EN/SV locales) and 7
+probes on real code were ready about 49 minutes after `init`. The gate was under a day.
+
+**Reuse.** The project's own system map was built through the full loop. `pg plan impact` recalled a pilot solution
+by keyword and stack: "regenerate a flow graph and compare it with a reviewed snapshot". The feature applied it:
+- a domain plugin joins code routes, SharePoint lists, flows and agent actions (670 edges);
+- a read-only tenant exporter;
+- a drift check against the committed snapshot;
+- a repository-versus-tenant report.
+
+The report found that most running flows were not exported to the repository.
+
+**New in the core:**
+- `.jsx` and `.cjs` files, CommonJS edges, JSX component calls;
+- React Router routes and Azure Functions routes, in both models;
+- `pg init`;
+- mirror-folder twins, with duplicate output hiding declared twins;
+- solution records with `approach`, `keywords` and `stacks`, `solutionSources`, and token-based recall.
+
+**What the gate taught:**
+- Every indexer change needs a symbol diff against the previous version. Passing probes hid large losses of top-level
+  and nested functions.
+- Recall must match whole tokens. A substring match (`header` in `Header.jsx`) recalled an unrelated solution.
+- An exporter that reads a live tenant must be GET-only, read schemas and never items, and redact secrets before
+  anything else reads the output. One exported flow held a literal function key.
 
 ## Lessons so far (pilot)
 
