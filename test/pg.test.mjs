@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-import { parseUnifiedDiff } from '../core/git-diff.mjs';
+import { collectDiff, parseUnifiedDiff } from '../core/git-diff.mjs';
 import { classifySymbols, surfaceNode } from '../core/delta.mjs';
 import { comparePlan } from '../core/plan.mjs';
 import { compareTwins } from '../core/twins.mjs';
@@ -53,6 +53,32 @@ test('git-diff parses added and deleted line ranges', () => {
   assert.deepEqual(parsed.files.get('a.ts').added, [[2, 2]]);
   assert.deepEqual(parsed.files.get('b.ts').added, [[5, 5]]);
   assert.deepEqual(parsed.files.get('c.ts').deleted, [[8, 8]]);
+});
+
+test('git-diff retains non-code files selected by a plugin', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graph-diff-plugin-'));
+  try {
+    await mkdir(join(root, 'publish-v4', 'flows', 'live'), { recursive: true });
+    await mkdir(join(root, '.graph'), { recursive: true });
+    await writeFile(join(root, 'publish-v4', 'flows', 'live', 'blog-stage.json'), 'old\n');
+    await writeFile(join(root, '.graph', 'system-map.json'), 'old\n');
+    await writeFile(join(root, 'notes.txt'), 'old\n');
+    for (const args of [['init'], ['config', 'user.email', 'test@example.invalid'], ['config', 'user.name', 'Test'], ['add', '.'], ['commit', '-m', 'base']]) {
+      const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
+      assert.equal(result.status, 0, result.stderr);
+    }
+    await writeFile(join(root, 'publish-v4', 'flows', 'live', 'blog-stage.json'), 'new\n');
+    await writeFile(join(root, '.graph', 'system-map.json'), 'new\n');
+    await writeFile(join(root, 'notes.txt'), 'new\n');
+    const diff = collectDiff(root, 'HEAD', {
+      codeExtensions: ['.js'],
+      exclude: ['.graph/**'],
+      plugins: [{ when: ['publish-v4/flows/live/**', '.graph/system-map.json'] }],
+    });
+    assert.deepEqual(diff.changedFiles.sort(), ['.graph/system-map.json', 'publish-v4/flows/live/blog-stage.json']);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('capture: a 50-node record is compact and stays under 50 KB', async () => {

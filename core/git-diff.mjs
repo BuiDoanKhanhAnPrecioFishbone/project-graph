@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { extname } from 'node:path';
-import { isExcluded } from './config.mjs';
+import { isExcluded, matchesGlob } from './config.mjs';
 
 const range = (start, count) => count ? [[start, start + count - 1]] : [];
 
@@ -68,9 +68,13 @@ export function collectDiff(root, base, config) {
     if (existsSync(`${root}/${path}`)) untracked[path] = readFileSync(`${root}/${path}`, 'utf8');
   }
   const parsed = parseUnifiedDiff(raw, untracked);
+  const pluginFiles = (config.plugins ?? []).flatMap((plugin) => plugin.when ?? []);
   for (const [path, file] of [...parsed.files]) {
     const extension = extname(path);
-    if (!config.codeExtensions.includes(extension) || isExcluded(path, config)) parsed.files.delete(path);
+    const pluginRelevant = pluginFiles.length > 0 && pluginFiles.some((pattern) => matchesGlob(path, [pattern]));
+    if ((!config.codeExtensions.includes(extension) || isExcluded(path, config)) && !pluginRelevant) {
+      parsed.files.delete(path);
+    }
   }
   parsed.changedFiles = [...parsed.files.values()].filter((f) => !f.removed).map((f) => f.path);
   parsed.removedFiles = [...parsed.files.values()].filter((f) => f.removed).map((f) => f.path);
