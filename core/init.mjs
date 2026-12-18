@@ -255,7 +255,8 @@ export function formatInitSummary({ root, detection, indexStats, symbols, graph,
     `pg init · ${root} · ${(durationMs / 1000).toFixed(1)} s`,
     `indexed: ${indexStats.files} files (${indexStats.parsed} parsed, ${indexStats.cached} cached) · ${symbols.length} symbols · ${symbols.filter((symbol) => symbol.kind === 'Route').length} routes · ${(graph.edges ?? []).filter((edge) => edge.kind === 'CALLS').length} call edges`,
     `stacks: ${detection.stacks.length ? detection.stacks.map((stack) => `${stack.id} [${stack.evidence.join('; ')}]`).join(', ') : 'none detected'}`,
-    `presets: ${detection.presetSources?.map(({ stack, source }) => `${stack} (${source})`).join(', ') || 'base (built-in)'}`,
+    `presets: ${detection.presetSources?.map(({ stack, source }) =>
+      stack === 'base' ? 'base (built-in)' : `preset ${stack} (${source})`).join(', ') || 'base (built-in)'}`,
     `generated dup excludes: ${detection.generatedExcludes.length
       ? detection.generatedExcludes.map(({ pattern, evidence }) => `${pattern} [${formatExclusionEvidence(evidence)}]`).join(', ')
       : 'none'}`,

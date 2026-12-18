@@ -1,4 +1,4 @@
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -191,6 +191,7 @@ export async function suggestProbes({ root = process.cwd(), config, detection = 
     written.push(candidate);
     results.push(`probe ${label}: ${candidate.target ?? candidate.route ?? 'generated'} · pass · fail-proof ok`);
   }
+  await mkdir(join(root, '.graph'), { recursive: true });
   await writeFile(join(root, '.graph', 'probes.mjs'), renderProbeModule(written));
   return { probes: written, results };
 }
