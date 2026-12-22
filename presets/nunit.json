@@ -1,3 +1,4 @@
 {
+  "id": "nunit",
   "testGlobs": ["**/tests/**", "**/test/**"]
 }

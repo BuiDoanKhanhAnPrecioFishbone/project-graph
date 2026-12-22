@@ -1,3 +1,4 @@
 {
+  "id": "vite",
   "codeExtensions": [".js", ".jsx", ".ts", ".tsx"]
 }

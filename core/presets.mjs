@@ -9,6 +9,17 @@ const LIST_KEYS = ['codeExtensions', 'exclude', 'testGlobs', 'pageGlobs'];
 const DUP_LIST_KEYS = ['exclude'];
 const SCALAR_KEYS = ['engine', 'repo'];
 
+function presetSlug(stack) {
+  return String(stack)
+    .replace(/^@azure\/functions$/, 'azure-functions')
+    .replace(/^@playwright\/test$/, 'playwright-test')
+    .replace(/^node --test$/, 'node-test')
+    .replace(/^\.NET$/, 'dotnet')
+    .replaceAll('@', '')
+    .replaceAll('/', '-')
+    .replaceAll(' ', '-');
+}
+
 function readPreset(path) {
   if (!existsSync(path)) return null;
   const value = JSON.parse(readFileSync(path, 'utf8'));
@@ -82,13 +93,13 @@ export function loadPresets({ root = process.cwd(), stacks = [], includeHub = tr
   const applied = [{ stack: 'base', source: 'built-in' }];
   const project = projectSource(root);
   for (const stack of stackIds) {
-    const builtin = readPreset(join(BUILTIN_DIR, `${stack}.json`));
+    const builtin = readPreset(join(BUILTIN_DIR, `${presetSlug(stack)}.json`));
     if (builtin) {
       mergePreset(config, builtin, `preset ${stack} (built-in)`, sources);
       applied.push({ stack, source: 'built-in' });
     }
     if (includeHub) {
-      const hub = readPreset(join(presetHome(), `${stack}.json`));
+      const hub = readPreset(join(presetHome(), `${presetSlug(stack)}.json`));
       if (hub) {
         const source = hub.source || project;
         mergePreset(config, hub, `preset ${stack} (hub:${source})`, sources);
@@ -100,11 +111,11 @@ export function loadPresets({ root = process.cwd(), stacks = [], includeHub = tr
 }
 
 export function builtInPreset(root, stack) {
-  return readPreset(join(BUILTIN_DIR, `${stack}.json`));
+  return readPreset(join(BUILTIN_DIR, `${presetSlug(stack)}.json`));
 }
 
 export function hubPresetPath(stack, home = dirname(presetHome())) {
-  return join(home, 'presets', `${stack}.json`);
+  return join(home, 'presets', `${presetSlug(stack)}.json`);
 }
 
-export { BUILTIN_DIR, LIST_KEYS, DUP_LIST_KEYS, presetHome };
+export { BUILTIN_DIR, LIST_KEYS, DUP_LIST_KEYS, presetHome, presetSlug };

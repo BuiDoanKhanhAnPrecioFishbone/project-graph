@@ -31,6 +31,18 @@ import { baseFor } from '../core/base.mjs';
 import { buildBlocks, buildReviewItems, parseArgs as parseViewArgs, parseViewPatch, placedLineCount, renderViewHtml, renderViewMarkdown } from '../core/view.mjs';
 import { facts as tsFacts, symbols as tsSymbols } from '../plugins/lang-ts/index.mjs';
 import { detectStacks, initProject } from '../core/init.mjs';
+import { loadPresets, hubPresetPath } from '../core/presets.mjs';
+import { verifyProbe, suggestProbes } from '../core/probe-suggest.mjs';
+import { generateCandidates as speedCandidates } from '../probes/lib/speed.mjs';
+import { generateCandidates as callerCandidates } from '../probes/lib/callers.mjs';
+import { generateCandidates as routeCandidates } from '../probes/lib/route.mjs';
+import { generateCandidates as duplicateCandidates } from '../probes/lib/duplicate.mjs';
+import { generateCandidates as surfaceCandidates } from '../probes/lib/new-surface.mjs';
+import { generateCandidates as twinCandidates } from '../probes/lib/twin.mjs';
+import { copyMethod, addPublicMethod } from '../core/probe-kit.mjs';
+import { installMain, installedCliPath } from '../core/install.mjs';
+import { installHook } from '../core/hook.mjs';
+import { skillInstallMain } from '../core/skill-install.mjs';
 import {
   appendHubLog,
   DEFAULT_LOG_ROTATE_BYTES,
@@ -2093,6 +2105,204 @@ test('init: generated exclusion evidence is capped and counts remaining files', 
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('presets: base, built-in and hub overlays merge in order', async () => {
+  await withHub(async (home) => {
+    const root = await mkdtemp(join(tmpdir(), 'graph-preset-order-'));
+    try {
+      await writeFile(join(root, 'package.json'), JSON.stringify({ dependencies: { react: '1.0.0' } }));
+      await mkdir(join(home, 'presets'), { recursive: true });
+      await writeFile(hubPresetPath('react', home), JSON.stringify({
+        id: 'react', source: 'hub-project', codeExtensions: ['.custom'], exclude: ['**/hub/**'],
+      }));
+      const result = loadPresets({ root, stacks: ['react'] });
+      assert.ok(result.config.codeExtensions.includes('.custom'));
+      assert.ok(result.config.codeExtensions.includes('.cjs'));
+      assert.equal(result.config.exclude.at(-1), '**/hub/**');
+      assert.deepEqual(result.applied.map((item) => item.source), ['built-in', 'built-in', 'hub:hub-project']);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+});
+
+test('presets: learned generic entries are skipped or applied by init', async () => {
+  await withHub(async (home) => {
+    const root = await mkdtemp(join(tmpdir(), 'graph-preset-learn-'));
+    try {
+      await writeFile(join(root, 'package.json'), JSON.stringify({ dependencies: { react: '1.0.0' } }));
+      await mkdir(join(root, '.graph'), { recursive: true });
+      await writeFile(join(root, '.graph', 'graph.json'), JSON.stringify({
+        codeExtensions: ['.js'], exclude: ['**/generated/**', 'src/project-only/**'], testGlobs: [], pageGlobs: [],
+      }));
+      const { learnPreset } = await import('../core/hub.mjs');
+      const learned = learnPreset({ root });
+      assert.ok(learned.lines.includes('skipped (project path): src/project-only/**'));
+      const preset = JSON.parse(await readFile(hubPresetPath('react', home), 'utf8'));
+      assert.ok(preset.exclude.includes('**/generated/**'));
+      const dry = await initProject({ root, dryRun: true });
+      assert.ok(dry.config.exclude.includes('**/generated/**'));
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+});
+
+test('probe generators: JS and C# fixtures provide deterministic candidates', async () => {
+  const js = await graphFixture({
+    source: [
+      "import { target } from './target.ts';",
+      'export function caller() { return target(); }',
+    ].join('\n') + '\n',
+    fileName: 'caller.ts',
+    extraFiles: {
+      'target.ts': [
+        'export function target() {',
+        '  const a = 1;',
+        '  const b = 2;',
+        '  return a + b;',
+        '}',
+      ].join('\n') + '\n',
+    },
+  });
+  try {
+    const engine = createLocalEngine({ root: js.root });
+    await engine.index();
+    const symbols = await engine.allSymbols();
+    const graph = await engine.projectGraph();
+    const config = JSON.parse(await readFile(join(js.root, '.graph', 'graph.json'), 'utf8'));
+    assert.ok(speedCandidates({ symbols, graph, config }).length >= 1);
+    assert.ok(callerCandidates({ symbols, graph, config }).length >= 1);
+    assert.ok(surfaceCandidates({ symbols, graph, config }).length >= 1);
+  } finally { await closeFixture(js); }
+
+  const apiSource = [
+    '[Route("api")]',
+    'public class ApiController {',
+    '  [HttpGet("items")]',
+    '  public int List() {',
+    '    var one = 1;',
+    '    var two = 2;',
+    '    var three = one + two;',
+    '    if (one < two) { return two; }',
+    '    return three > 0 ? three : one;',
+    '  }',
+    '}',
+  ].join('\n');
+  const callerSource = [
+    'public class Caller {',
+    '  public int Call(ApiController api) { return api.List(); }',
+    '}',
+  ].join('\n');
+  const apiFacts = csharpFacts('Api.cs', apiSource);
+  const callerFacts = csharpFacts('Caller.cs', callerSource);
+  const csharpSymbols = [...apiFacts.symbols, ...callerFacts.symbols];
+  const csharpGraph = buildProjectGraph([
+    { filePath: 'Api.cs', ...apiFacts },
+    { filePath: 'Caller.cs', ...callerFacts },
+  ]);
+  const config = { exclude: [], testGlobs: [], hook: { timeoutSeconds: 20 } };
+  assert.ok(callerCandidates({ symbols: csharpSymbols, graph: csharpGraph, config }).length >= 1);
+  assert.ok(routeCandidates({ symbols: csharpSymbols, graph: csharpGraph, config }).length >= 1);
+  assert.ok(duplicateCandidates({ symbols: csharpSymbols, graph: csharpGraph, config }).length >= 1);
+  assert.ok(surfaceCandidates({ symbols: csharpSymbols, graph: csharpGraph, config }).length >= 1);
+  const twin = twinCandidates({
+    symbols: csharpSymbols,
+    config,
+    twins: { groups: [{ id: 'api', members: ['Api.cs#ApiController.List'] }] },
+  });
+  assert.equal(twin.length, 1);
+});
+
+test('probe verification rejects a probe whose no-op proof still passes', async () => {
+  const f = await graphFixture();
+  try {
+    const result = await verifyProbe(f.root, {
+      name: 'noop',
+      edit: async () => {},
+      command: ['check', '--root', '{root}', '--base', 'HEAD', '--json'],
+      expect: [],
+      exit: 0,
+    });
+    assert.equal(result.pass, true);
+    assert.equal(result.failProof, false);
+  } finally { await closeFixture(f); }
+});
+
+test('install: dirty products are refused and a clean copy provides current and version', async () => {
+  const dirty = await mkdtemp(join(tmpdir(), 'graph-install-dirty-'));
+  const clean = await mkdtemp(join(tmpdir(), 'graph-install-clean-'));
+  const home = await mkdtemp(join(tmpdir(), 'graph-install-home-'));
+  try {
+    await cp(PRODUCT_ROOT, dirty, { recursive: true, filter: (source) => !source.replaceAll('\\', '/').includes('/.git/') });
+    for (const args of [['init', '-q'], ['config', 'user.email', 'test@example.invalid'], ['config', 'user.name', 'Test'], ['add', '.'], ['commit', '-qm', 'dirty baseline']]) {
+      assert.equal(spawnSync('git', args, { cwd: dirty, encoding: 'utf8' }).status, 0);
+    }
+    await writeFile(join(dirty, 'dirty.txt'), 'dirty\n');
+    await assert.rejects(() => installMain([], { root: dirty, home }), /clean product git tree/);
+    await cp(PRODUCT_ROOT, clean, { recursive: true, filter: (source) => !source.replaceAll('\\', '/').includes('/.git/') });
+    for (const args of [['init', '-q'], ['config', 'user.email', 'test@example.invalid'], ['config', 'user.name', 'Test'], ['add', '.'], ['commit', '-qm', 'install baseline']]) {
+      assert.equal(spawnSync('git', args, { cwd: clean, encoding: 'utf8' }).status, 0);
+    }
+    const result = await installMain([], { root: clean, home });
+    assert.equal(existsSync(installedCliPath(home)), true);
+    assert.equal(result.current.path, join(home, 'current'));
+    const version = spawnSync(process.execPath, [join(home, 'bin', 'pg.mjs'), '--version'], { encoding: 'utf8' });
+    assert.equal(version.status, 0);
+    assert.match(version.stdout.trim(), /^pg 0\.1\.0 \([0-9a-f]+\)$/);
+  } finally {
+    await rm(dirty, { recursive: true, force: true });
+    await rm(clean, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('hook install merges, replaces old pg entries, and is idempotent', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graph-hook-install-'));
+  const home = await mkdtemp(join(tmpdir(), 'graph-hook-home-'));
+  try {
+    await mkdir(join(root, '.claude'), { recursive: true });
+    await writeFile(join(root, '.claude', 'settings.json'), JSON.stringify({
+      hooks: { Stop: [
+        { hooks: [{ type: 'command', command: 'echo keep' }] },
+        { hooks: [{ type: 'command', command: 'node old/pg.mjs hook stop' }] },
+      ] },
+    }));
+    const first = installHook({ root, home });
+    const firstText = await readFile(first.path, 'utf8');
+    const second = installHook({ root, home });
+    const settings = JSON.parse(await readFile(second.path, 'utf8'));
+    assert.match(firstText, /echo keep/);
+    assert.equal(settings.hooks.Stop.filter((item) => item.hooks?.some((hook) => /pg\.mjs.*hook stop/.test(hook.command))).length, 1);
+    assert.equal(second.changed, false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('skill install replaces links but refuses a real folder', async () => {
+  await withHub(async (home) => {
+    const clean = await mkdtemp(join(tmpdir(), 'graph-skill-product-'));
+    const claude = await mkdtemp(join(tmpdir(), 'graph-skill-claude-'));
+    try {
+      await cp(PRODUCT_ROOT, clean, { recursive: true, filter: (source) => !source.replaceAll('\\', '/').includes('/.git/') });
+      for (const args of [['init', '-q'], ['config', 'user.email', 'test@example.invalid'], ['config', 'user.name', 'Test'], ['add', '.'], ['commit', '-qm', 'skill baseline']]) {
+        assert.equal(spawnSync('git', args, { cwd: clean, encoding: 'utf8' }).status, 0);
+      }
+      await installMain([], { root: clean, home });
+      process.env.CLAUDE_HOME = claude;
+      await skillInstallMain(['--target', 'claude']);
+      const destination = join(claude, 'skills', 'project-graph');
+      assert.equal(existsSync(destination), true);
+      await rm(destination, { recursive: true, force: true });
+      await mkdir(destination, { recursive: true });
+      await assert.rejects(() => skillInstallMain(['--target', 'claude']), /non-link folder/);
+      await rm(destination, { recursive: true, force: true });
+      await writeFile(join(claude, 'skills', 'project-graph-old'), 'old\n');
+    } finally {
+      delete process.env.CLAUDE_HOME;
+      await rm(clean, { recursive: true, force: true });
+      await rm(claude, { recursive: true, force: true });
+    }
+  });
 });
 
 async function graphFixture({

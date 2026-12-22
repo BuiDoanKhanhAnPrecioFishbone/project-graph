@@ -1,3 +1,4 @@
 {
+  "id": "xunit",
   "testGlobs": ["**/tests/**", "**/test/**"]
 }

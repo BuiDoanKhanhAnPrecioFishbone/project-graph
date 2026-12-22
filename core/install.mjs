@@ -70,16 +70,15 @@ async function writeShim(home) {
   await writeFile(join(home, 'bin', 'pg.mjs'), shim);
 }
 
-export async function installMain(argv = []) {
+export async function installMain(argv = [], { root = PRODUCT_ROOT, home = installHome() } = {}) {
   if (argv.length) throw new Error(`unknown install argument: ${argv[0]}`);
-  cleanProduct(PRODUCT_ROOT);
-  const { version, sha } = versionInfo(PRODUCT_ROOT);
-  const home = installHome();
+  cleanProduct(root);
+  const { version, sha } = versionInfo(root);
   const target = join(home, 'versions', `${version}-${sha}`);
   await rm(target, { recursive: true, force: true });
   await mkdir(target, { recursive: true });
   for (const path of COPY_PATHS) {
-    await cp(join(PRODUCT_ROOT, path), join(target, path), { recursive: true });
+    await cp(join(root, path), join(target, path), { recursive: true });
   }
   const current = await pointCurrent(home, target);
   await writeShim(home);

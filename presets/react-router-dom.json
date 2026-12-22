@@ -1,3 +1,4 @@
 {
+  "id": "react-router-dom",
   "codeExtensions": [".js", ".jsx", ".ts", ".tsx"]
 }

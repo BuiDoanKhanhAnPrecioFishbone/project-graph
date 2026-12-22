@@ -1,0 +1,382 @@
+{
+  "id": "t0207-libraries",
+  "step": 6,
+  "goal": "Add stack and probe libraries plus stable installation and agent skill setup.",
+  "base": "96c38937469bfc3242253ea038602003107a7600",
+  "head": "96c38937469bfc3242253ea038602003107a7600",
+  "planHash": "967d00d04fa86bff2227f25214d54f8ab31ae81e",
+  "anchors": {
+    "add": [
+      "core/probe-kit.mjs#copyMethod",
+      "core/probe-kit.mjs#addPublicMethod",
+      "probes/lib/index.mjs#checkLimit",
+      "probes/lib/speed.mjs#generateCandidates",
+      "probes/lib/callers.mjs#generateCandidates",
+      "probes/lib/route.mjs#generateCandidates",
+      "probes/lib/duplicate.mjs#generateCandidates",
+      "probes/lib/new-surface.mjs#generateCandidates",
+      "probes/lib/twin.mjs#generateCandidates"
+    ],
+    "modify": [
+      "core/probe-kit.mjs#copyFunction",
+      "core/probe-suggest.mjs#verifyProbe",
+      "core/probe-suggest.mjs#suggestProbes",
+      "core/presets.mjs#loadPresets",
+      "core/presets.mjs#hubPresetPath",
+      "core/hub.mjs#learnPreset",
+      "probes/lib/speed.mjs#generate",
+      "probes/lib/callers.mjs#generate",
+      "probes/lib/route.mjs#generate",
+      "probes/lib/duplicate.mjs#generate",
+      "probes/lib/new-surface.mjs#generate",
+      "probes/lib/twin.mjs#generate"
+    ],
+    "remove": [],
+    "reuse": [
+      "core/check.mjs#runCheck",
+      "core/engine-local.mjs#createLocalEngine",
+      "core/probe-kit.mjs#insertInFunction",
+      "core/probe-kit.mjs#insertInMethod"
+    ]
+  },
+  "callers": {
+    "core/probe-kit.mjs#copyFunction": {
+      "count": 0,
+      "prodCount": 0,
+      "testCount": 0,
+      "anchors": []
+    },
+    "core/probe-suggest.mjs#verifyProbe": {
+      "count": 3,
+      "prodCount": 3,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "core/probe-suggest.mjs#suggestProbes",
+          "status": "exact",
+          "line": 192,
+          "depth": 1
+        },
+        {
+          "anchor": "bin/pg.mjs#main",
+          "status": "exact",
+          "line": 76,
+          "depth": 2
+        },
+        {
+          "anchor": "core/init.mjs#initProject",
+          "status": "exact",
+          "line": 300,
+          "depth": 2
+        }
+      ]
+    },
+    "core/probe-suggest.mjs#suggestProbes": {
+      "count": 3,
+      "prodCount": 3,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "bin/pg.mjs#main",
+          "status": "exact",
+          "line": 76,
+          "depth": 1
+        },
+        {
+          "anchor": "core/init.mjs#initProject",
+          "status": "exact",
+          "line": 300,
+          "depth": 1
+        },
+        {
+          "anchor": "core/init.mjs#initMain",
+          "status": "exact",
+          "line": 344,
+          "depth": 2
+        }
+      ]
+    },
+    "core/presets.mjs#loadPresets": {
+      "count": 5,
+      "prodCount": 5,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "core/hub.mjs#learnPreset",
+          "status": "exact",
+          "line": 258,
+          "depth": 2
+        },
+        {
+          "anchor": "core/init.mjs#detectStacks",
+          "status": "exact",
+          "line": 177,
+          "depth": 1
+        },
+        {
+          "anchor": "core/hub.mjs#stacksFor",
+          "status": "exact",
+          "line": 77,
+          "depth": 2
+        },
+        {
+          "anchor": "core/init.mjs#initProject",
+          "status": "exact",
+          "line": 285,
+          "depth": 2
+        },
+        {
+          "anchor": "core/plan-cli.mjs#matchSolutions",
+          "status": "exact",
+          "line": 125,
+          "depth": 2
+        }
+      ]
+    },
+    "core/presets.mjs#hubPresetPath": {
+      "count": 2,
+      "prodCount": 2,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "core/hub.mjs#learnPreset",
+          "status": "exact",
+          "line": 275,
+          "depth": 1
+        },
+        {
+          "anchor": "core/hub.mjs#hubMain",
+          "status": "exact",
+          "line": 384,
+          "depth": 2
+        }
+      ]
+    },
+    "core/hub.mjs#learnPreset": {
+      "count": 2,
+      "prodCount": 2,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "core/hub.mjs#hubMain",
+          "status": "exact",
+          "line": 384,
+          "depth": 1
+        },
+        {
+          "anchor": "bin/pg.mjs#main",
+          "status": "exact",
+          "line": 59,
+          "depth": 2
+        }
+      ]
+    },
+    "probes/lib/speed.mjs#generate": {
+      "count": 0,
+      "prodCount": 0,
+      "testCount": 0,
+      "anchors": []
+    },
+    "probes/lib/callers.mjs#generate": {
+      "count": 0,
+      "prodCount": 0,
+      "testCount": 0,
+      "anchors": []
+    },
+    "probes/lib/route.mjs#generate": {
+      "count": 0,
+      "prodCount": 0,
+      "testCount": 0,
+      "anchors": []
+    },
+    "probes/lib/duplicate.mjs#generate": {
+      "count": 0,
+      "prodCount": 0,
+      "testCount": 0,
+      "anchors": []
+    },
+    "probes/lib/new-surface.mjs#generate": {
+      "count": 0,
+      "prodCount": 0,
+      "testCount": 0,
+      "anchors": []
+    },
+    "probes/lib/twin.mjs#generate": {
+      "count": 0,
+      "prodCount": 0,
+      "testCount": 0,
+      "anchors": []
+    }
+  },
+  "twins": [],
+  "flows": [],
+  "flowLines": [],
+  "similar": [
+    {
+      "anchor": "core/probe-kit.mjs#copyMethod",
+      "similar": "core/probe-kit.mjs#copyMethod",
+      "score": 1
+    },
+    {
+      "anchor": "core/probe-kit.mjs#addPublicMethod",
+      "similar": "core/probe-kit.mjs#addPublicMethod",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/index.mjs#checkLimit",
+      "similar": "probes/lib/index.mjs#checkLimit",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/speed.mjs#generateCandidates",
+      "similar": "probes/lib/callers.mjs#generateCandidates",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/speed.mjs#generateCandidates",
+      "similar": "probes/lib/duplicate.mjs#generateCandidates",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/speed.mjs#generateCandidates",
+      "similar": "probes/lib/new-surface.mjs#generateCandidates",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/callers.mjs#generateCandidates",
+      "similar": "probes/lib/callers.mjs#generateCandidates",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/callers.mjs#generateCandidates",
+      "similar": "probes/lib/duplicate.mjs#generateCandidates",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/callers.mjs#generateCandidates",
+      "similar": "probes/lib/new-surface.mjs#generateCandidates",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/route.mjs#generateCandidates",
+      "similar": "probes/lib/callers.mjs#generateCandidates",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/route.mjs#generateCandidates",
+      "similar": "probes/lib/duplicate.mjs#generateCandidates",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/route.mjs#generateCandidates",
+      "similar": "probes/lib/new-surface.mjs#generateCandidates",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/duplicate.mjs#generateCandidates",
+      "similar": "probes/lib/callers.mjs#generateCandidates",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/duplicate.mjs#generateCandidates",
+      "similar": "probes/lib/duplicate.mjs#generateCandidates",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/duplicate.mjs#generateCandidates",
+      "similar": "probes/lib/new-surface.mjs#generateCandidates",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/new-surface.mjs#generateCandidates",
+      "similar": "probes/lib/callers.mjs#generateCandidates",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/new-surface.mjs#generateCandidates",
+      "similar": "probes/lib/duplicate.mjs#generateCandidates",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/new-surface.mjs#generateCandidates",
+      "similar": "probes/lib/new-surface.mjs#generateCandidates",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/twin.mjs#generateCandidates",
+      "similar": "probes/lib/callers.mjs#generateCandidates",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/twin.mjs#generateCandidates",
+      "similar": "probes/lib/duplicate.mjs#generateCandidates",
+      "score": 1
+    },
+    {
+      "anchor": "probes/lib/twin.mjs#generateCandidates",
+      "similar": "probes/lib/new-surface.mjs#generateCandidates",
+      "score": 1
+    }
+  ],
+  "solutions": [],
+  "warnings": [],
+  "violations": [
+    "add anchor already exists: core/probe-kit.mjs#copyMethod",
+    "add anchor already exists: core/probe-kit.mjs#addPublicMethod",
+    "add anchor already exists: probes/lib/index.mjs#checkLimit",
+    "add anchor already exists: probes/lib/speed.mjs#generateCandidates",
+    "add anchor already exists: probes/lib/callers.mjs#generateCandidates",
+    "add anchor already exists: probes/lib/route.mjs#generateCandidates",
+    "add anchor already exists: probes/lib/duplicate.mjs#generateCandidates",
+    "add anchor already exists: probes/lib/new-surface.mjs#generateCandidates",
+    "add anchor already exists: probes/lib/twin.mjs#generateCandidates"
+  ],
+  "lines": [
+    "plan t0207-libraries step 6: Add stack and probe libraries plus stable installation and agent skill setup.",
+    "base kept 96c3893 (use --rebase to move it)",
+    "modify/remove core/probe-kit.mjs#copyFunction (callers 0: 0 prod, 0 test: none)",
+    "modify/remove core/probe-suggest.mjs#verifyProbe (callers 3: 3 prod, 0 test: core/probe-suggest.mjs#suggestProbes, bin/pg.mjs#main, core/init.mjs#initProject)",
+    "modify/remove core/probe-suggest.mjs#suggestProbes (callers 3: 3 prod, 0 test: bin/pg.mjs#main, core/init.mjs#initProject, core/init.mjs#initMain)",
+    "modify/remove core/presets.mjs#loadPresets (callers 5: 5 prod, 0 test: core/hub.mjs#learnPreset, core/init.mjs#detectStacks, core/hub.mjs#stacksFor, core/init.mjs#initProject, core/plan-cli.mjs#matchSolutions)",
+    "modify/remove core/presets.mjs#hubPresetPath (callers 2: 2 prod, 0 test: core/hub.mjs#learnPreset, core/hub.mjs#hubMain)",
+    "modify/remove core/hub.mjs#learnPreset (callers 2: 2 prod, 0 test: core/hub.mjs#hubMain, bin/pg.mjs#main)",
+    "modify/remove probes/lib/speed.mjs#generate (callers 0: 0 prod, 0 test: none)",
+    "modify/remove probes/lib/callers.mjs#generate (callers 0: 0 prod, 0 test: none)",
+    "modify/remove probes/lib/route.mjs#generate (callers 0: 0 prod, 0 test: none)",
+    "modify/remove probes/lib/duplicate.mjs#generate (callers 0: 0 prod, 0 test: none)",
+    "modify/remove probes/lib/new-surface.mjs#generate (callers 0: 0 prod, 0 test: none)",
+    "modify/remove probes/lib/twin.mjs#generate (callers 0: 0 prod, 0 test: none)",
+    "similar: core/probe-kit.mjs#copyMethod (name 1.00)",
+    "similar: core/probe-kit.mjs#addPublicMethod (name 1.00)",
+    "similar: probes/lib/index.mjs#checkLimit (name 1.00)",
+    "similar: probes/lib/callers.mjs#generateCandidates (name 1.00)",
+    "similar: probes/lib/duplicate.mjs#generateCandidates (name 1.00)",
+    "similar: probes/lib/new-surface.mjs#generateCandidates (name 1.00)",
+    "similar: probes/lib/callers.mjs#generateCandidates (name 1.00)",
+    "similar: probes/lib/duplicate.mjs#generateCandidates (name 1.00)",
+    "similar: probes/lib/new-surface.mjs#generateCandidates (name 1.00)",
+    "similar: probes/lib/callers.mjs#generateCandidates (name 1.00)",
+    "similar: probes/lib/duplicate.mjs#generateCandidates (name 1.00)",
+    "similar: probes/lib/new-surface.mjs#generateCandidates (name 1.00)",
+    "similar: probes/lib/callers.mjs#generateCandidates (name 1.00)",
+    "similar: probes/lib/duplicate.mjs#generateCandidates (name 1.00)",
+    "similar: probes/lib/new-surface.mjs#generateCandidates (name 1.00)",
+    "similar: probes/lib/callers.mjs#generateCandidates (name 1.00)",
+    "similar: probes/lib/duplicate.mjs#generateCandidates (name 1.00)",
+    "similar: probes/lib/new-surface.mjs#generateCandidates (name 1.00)",
+    "similar: probes/lib/callers.mjs#generateCandidates (name 1.00)",
+    "similar: probes/lib/duplicate.mjs#generateCandidates (name 1.00)",
+    "similar: probes/lib/new-surface.mjs#generateCandidates (name 1.00)",
+    "! add anchor already exists: core/probe-kit.mjs#copyMethod",
+    "! add anchor already exists: core/probe-kit.mjs#addPublicMethod",
+    "! add anchor already exists: probes/lib/index.mjs#checkLimit",
+    "! add anchor already exists: probes/lib/speed.mjs#generateCandidates",
+    "! add anchor already exists: probes/lib/callers.mjs#generateCandidates",
+    "! add anchor already exists: probes/lib/route.mjs#generateCandidates",
+    "! add anchor already exists: probes/lib/duplicate.mjs#generateCandidates",
+    "! add anchor already exists: probes/lib/new-surface.mjs#generateCandidates",
+    "! add anchor already exists: probes/lib/twin.mjs#generateCandidates"
+  ],
+  "exitCode": 3,
+  "time": "2026-12-18T07:52:39.459Z"
+}

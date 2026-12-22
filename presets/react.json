@@ -1,3 +1,4 @@
 {
+  "id": "react",
   "codeExtensions": [".js", ".jsx", ".ts", ".tsx"]
 }

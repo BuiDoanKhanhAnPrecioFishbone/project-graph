@@ -1,4 +1,5 @@
 {
+  "id": "next",
   "codeExtensions": [".js", ".jsx", ".ts", ".tsx"],
   "pageGlobs": ["**/app/**/page.tsx", "**/app/**/page.jsx"]
 }

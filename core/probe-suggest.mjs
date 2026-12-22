@@ -6,12 +6,13 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createLocalEngine } from './engine-local.mjs';
 import { readJsonIfPresent } from './config.mjs';
-import { generate as generateSpeed } from '../probes/lib/speed.mjs';
-import { generate as generateCallers } from '../probes/lib/callers.mjs';
-import { generate as generateRoute } from '../probes/lib/route.mjs';
-import { generate as generateDuplicate } from '../probes/lib/duplicate.mjs';
-import { generate as generateNewSurface } from '../probes/lib/new-surface.mjs';
-import { generate as generateTwin } from '../probes/lib/twin.mjs';
+import { copyMethod, addPublicMethod } from './probe-kit.mjs';
+import { generateCandidates as generateSpeed } from '../probes/lib/speed.mjs';
+import { generateCandidates as generateCallers } from '../probes/lib/callers.mjs';
+import { generateCandidates as generateRoute } from '../probes/lib/route.mjs';
+import { generateCandidates as generateDuplicate } from '../probes/lib/duplicate.mjs';
+import { generateCandidates as generateNewSurface } from '../probes/lib/new-surface.mjs';
+import { generateCandidates as generateTwin } from '../probes/lib/twin.mjs';
 
 const PRODUCT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const GENERATORS = [
@@ -70,13 +71,19 @@ function satisfies(probe, result, started) {
     (probe.maxSeconds == null || elapsed < probe.maxSeconds);
 }
 
+async function resetCopy(root) {
+  const restored = git(['checkout', '--', '.'], root);
+  if (restored.status !== 0) throw new Error(restored.stderr || 'git checkout reset failed');
+  const cleaned = git(['clean', '-fd'], root);
+  if (cleaned.status !== 0) throw new Error(cleaned.stderr || 'git clean reset failed');
+}
+
 export async function verifyProbe(root, probe) {
-  let edited;
-  let noop;
+  let working;
   try {
-    edited = await copyAsGit(root);
+    working = await copyAsGit(root);
     const started = Date.now();
-    await probe.edit(edited, {
+    const kit = {
       read: (path) => readFile(path, 'utf8'),
       write: (path, content) => writeFile(path, content),
       insertInFunction: (raw, name, line) => {
@@ -87,8 +94,11 @@ export async function verifyProbe(root, probe) {
         const open = raw.indexOf('{', raw.indexOf(`${name}(`));
         return `${raw.slice(0, open + 1)}\n${line}${raw.slice(open + 1)}`;
       },
+      copyMethod,
+      addPublicMethod,
       copyFunction: (raw, name, newName) => {
         const marker = new RegExp(`function\\s+${name}\\s*\\(`).exec(raw);
+        if (!marker) throw new Error(`function ${name} not found`);
         const open = raw.indexOf('{', marker.index);
         let depth = 0;
         let close = -1;
@@ -98,17 +108,18 @@ export async function verifyProbe(root, probe) {
         }
         return `export function ${newName}(${raw.slice(marker.index + marker[0].length, close + 1)}`;
       },
-    });
-    const passResult = command(['check', '--root', edited, '--base', 'HEAD', '--json'], PRODUCT_ROOT);
+    };
+    await probe.edit(working, kit);
+    const passResult = command(['check', '--root', working, '--base', 'HEAD', '--json'], PRODUCT_ROOT);
     const pass = satisfies(probe, passResult, started);
 
-    noop = await copyAsGit(root);
-    const failResult = command(['check', '--root', noop, '--base', 'HEAD', '--json'], PRODUCT_ROOT);
-    const failProof = !satisfies(probe, failResult, Date.now());
+    await resetCopy(working);
+    const failStarted = Date.now();
+    const failResult = command(['check', '--root', working, '--base', 'HEAD', '--json'], PRODUCT_ROOT);
+    const failProof = !satisfies(probe, failResult, failStarted);
     return { pass, failProof, output: `${passResult.stdout ?? ''}${passResult.stderr ?? ''}` };
   } finally {
-    if (edited) await rm(edited, { recursive: true, force: true });
-    if (noop) await rm(noop, { recursive: true, force: true });
+    if (working) await rm(working, { recursive: true, force: true });
   }
 }
 
@@ -147,49 +158,50 @@ export async function suggestProbes({ root = process.cwd(), config, detection = 
   const written = [];
   const results = [];
   for (const [label, generator] of GENERATORS) {
-    const candidate = generator(context);
-    if (candidate.reason) {
-      results.push(`skipped ${label}: ${candidate.reason}`);
+    const generated = generator(context);
+    const candidates = Array.isArray(generated) ? generated : (generated.reason ? [] : [generated]);
+    if (!candidates.length) {
+      results.push(`skipped ${label}: ${generated.reason ?? 'no candidate found'}`);
       continue;
     }
-    const probe = {
-      ...candidate,
-      edit: async (probeRoot, kit) => {
-        const path = join(probeRoot, candidate.filePath ?? candidate.target?.split('#')[0] ?? '');
-        const raw = await kit.read(path);
-        if (candidate.name === 'duplicate') {
-          const copy = kit.copyFunction(raw, candidate.sourceName, candidate.copyFunction);
-          await kit.write(path, `${raw}\n${copy}\n`);
-        } else if (candidate.name === 'new-surface') {
-          await kit.write(path, `${raw}\nexport function pgProbeNewSurface() { return null; }\n`);
-        } else {
-          await kit.write(path, kit.insertInFunction(raw, candidate.targetName, `  // pg probe ${candidate.name}\n`));
-        }
-      },
-    };
-    if (candidate.editSource) {
-      // The in-memory verifier uses the same edit contract as the generated module.
-      probe.edit = async (probeRoot, kit) => {
-        const targetPath = join(probeRoot, candidate.target?.split('#')[0] ?? candidate.filePath);
-        const raw = await kit.read(targetPath);
-        if (candidate.name === 'duplicate') {
-          const copy = kit.copyFunction(raw, candidate.sourceName ?? candidate.targetName, candidate.copyFunction);
-          await kit.write(targetPath, `${raw}\n${copy}\n`);
-        } else if (candidate.name === 'new-surface') {
-          await kit.write(targetPath, `${raw}\nexport function pgProbeNewSurface() { return null; }\n`);
-        } else {
-          const method = candidate.kind === 'Method' ? kit.insertInMethod : kit.insertInFunction;
-          await kit.write(targetPath, method(raw, candidate.targetName, `  // pg probe ${candidate.name}\n`));
-        }
+    const attempts = candidates.slice(0, 5);
+    let lastReason = 'probe did not pass';
+    let selected = null;
+    for (const candidate of attempts) {
+      const probe = {
+        ...candidate,
+        edit: async (probeRoot, kit) => {
+          const targetPath = join(probeRoot, candidate.target?.split('#')[0] ?? candidate.filePath);
+          const raw = await kit.read(targetPath);
+          if (candidate.editKind === 'csharp-copy') {
+            await kit.write(targetPath, kit.copyMethod(raw, candidate.sourceName, candidate.copyFunction, candidate.className));
+          } else if (candidate.editKind === 'function-copy') {
+            const copy = kit.copyFunction(raw, candidate.sourceName ?? candidate.targetName, candidate.copyFunction);
+            await kit.write(targetPath, `${raw}\n${copy}\n`);
+          } else if (candidate.editKind === 'csharp-surface') {
+            await kit.write(targetPath, kit.addPublicMethod(raw, candidate.className, candidate.expect[0].split('#').at(-1)));
+          } else if (candidate.editKind === 'new-surface') {
+            const name = candidate.expect[0].split('#').at(-1);
+            await kit.write(targetPath, `${raw}\nexport function ${name}() { return null; }\n`);
+          } else {
+            const method = candidate.kind === 'Method' ? kit.insertInMethod : kit.insertInFunction;
+            await kit.write(targetPath, method(raw, candidate.targetName, `  // pg probe ${candidate.name}\n`));
+          }
+        },
       };
+      const verification = await verifyProbe(root, probe);
+      if (verification.pass && verification.failProof) {
+        selected = candidate;
+        break;
+      }
+      lastReason = !verification.pass ? 'probe did not pass' : 'fail proof did not fail';
     }
-    const verification = await verifyProbe(root, probe);
-    if (!verification.pass || !verification.failProof) {
-      results.push(`skipped ${label}: ${!verification.pass ? 'probe did not pass' : 'fail proof did not fail'}`);
+    if (!selected) {
+      results.push(`skipped ${label}: ${attempts.length} candidates, none passed (${lastReason})`);
       continue;
     }
-    written.push(candidate);
-    results.push(`probe ${label}: ${candidate.target ?? candidate.route ?? 'generated'} · pass · fail-proof ok`);
+    written.push(selected);
+    results.push(`probe ${label}: ${selected.target ?? selected.route ?? 'generated'} · pass · fail-proof ok`);
   }
   await mkdir(join(root, '.graph'), { recursive: true });
   await writeFile(join(root, '.graph', 'probes.mjs'), renderProbeModule(written));

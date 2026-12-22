@@ -1,3 +1,4 @@
 {
+  "id": "@azure/functions",
   "codeExtensions": [".js", ".jsx", ".ts", ".tsx"]
 }

@@ -1,3 +1,4 @@
 {
+  "id": "@playwright/test",
   "testGlobs": ["**/*.test.*", "**/tests/**", "**/test/**", "**/*.spec.*", "**/__tests__/**"]
 }

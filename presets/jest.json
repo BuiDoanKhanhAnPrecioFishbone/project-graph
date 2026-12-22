@@ -1,3 +1,4 @@
 {
+  "id": "jest",
   "testGlobs": ["**/*.test.*", "**/tests/**", "**/test/**", "**/*.spec.*", "**/__tests__/**"]
 }

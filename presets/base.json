@@ -1,4 +1,5 @@
 {
+  "id": "base",
   "engine": "local",
   "codeExtensions": [".cs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
   "exclude": [".graph/**", "docs/**", "**/*.md", "**/node_modules/**"],

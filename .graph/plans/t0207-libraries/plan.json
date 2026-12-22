@@ -133,6 +133,43 @@
       "reuse": [
         "core/hub.mjs#hubRoot"
       ]
+    },
+    {
+      "n": 6,
+      "delta": {
+        "add": [
+          "core/probe-kit.mjs#copyMethod",
+          "core/probe-kit.mjs#addPublicMethod",
+          "probes/lib/index.mjs#checkLimit",
+          "probes/lib/speed.mjs#generateCandidates",
+          "probes/lib/callers.mjs#generateCandidates",
+          "probes/lib/route.mjs#generateCandidates",
+          "probes/lib/duplicate.mjs#generateCandidates",
+          "probes/lib/new-surface.mjs#generateCandidates",
+          "probes/lib/twin.mjs#generateCandidates"
+        ],
+        "modify": [
+          "core/probe-kit.mjs#copyFunction",
+          "core/probe-suggest.mjs#verifyProbe",
+          "core/probe-suggest.mjs#suggestProbes",
+          "core/presets.mjs#loadPresets",
+          "core/presets.mjs#hubPresetPath",
+          "core/hub.mjs#learnPreset",
+          "probes/lib/speed.mjs#generate",
+          "probes/lib/callers.mjs#generate",
+          "probes/lib/route.mjs#generate",
+          "probes/lib/duplicate.mjs#generate",
+          "probes/lib/new-surface.mjs#generate",
+          "probes/lib/twin.mjs#generate"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "core/check.mjs#runCheck",
+        "core/engine-local.mjs#createLocalEngine",
+        "core/probe-kit.mjs#insertInFunction",
+        "core/probe-kit.mjs#insertInMethod"
+      ]
     }
   ]
 }
