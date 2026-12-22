@@ -46,6 +46,16 @@ function findMethod(raw, name) {
   return first;
 }
 
+function findObjectProperty(raw, name) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const expression = new RegExp(`(^|\\n)([ \\t]*)${escaped}\\s*:`, 'g');
+  const match = expression.exec(raw);
+  if (!match) return null;
+  const lineStart = match.index + (match[1] === '\n' ? 1 : 0);
+  const lineEnd = raw.indexOf('\n', lineStart);
+  return { lineStart, lineEnd: lineEnd < 0 ? raw.length : lineEnd };
+}
+
 function findBalancedClose(raw, open) {
   let depth = 0;
   for (let i = open; i < raw.length; i++) {
@@ -66,7 +76,12 @@ export function insertInFunction(raw, name, line) {
 
 export function insertInMethod(raw, name, line) {
   const marker = findMethod(raw, name);
-  if (!marker) throw new Error(`method ${name} not found`);
+  if (!marker) {
+    const property = findObjectProperty(raw, name);
+    if (!property) throw new Error(`method ${name} not found`);
+    const comment = line.trim().replace(/\s+$/, '');
+    return `${raw.slice(0, property.lineEnd)} ${comment}${raw.slice(property.lineEnd)}`;
+  }
   const open = raw.indexOf('{', marker.index);
   if (open < 0) throw new Error(`body for ${name} not found`);
   return `${raw.slice(0, open + 1)}\n${line}${raw.slice(open + 1)}`;

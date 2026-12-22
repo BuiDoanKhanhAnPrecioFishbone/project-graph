@@ -3,12 +3,13 @@
   "step": 6,
   "goal": "Add stack and probe libraries plus stable installation and agent skill setup.",
   "base": "96c38937469bfc3242253ea038602003107a7600",
-  "head": "96c38937469bfc3242253ea038602003107a7600",
-  "planHash": "967d00d04fa86bff2227f25214d54f8ab31ae81e",
+  "head": "04b9be2f6aba7d57bf4bd648fbf2659fdcafd294",
+  "planHash": "2067edfa1e6e2f179eb2bc5f665791435d52ede4",
   "anchors": {
     "add": [
       "core/probe-kit.mjs#copyMethod",
       "core/probe-kit.mjs#addPublicMethod",
+      "core/probe-kit.mjs#findObjectProperty",
       "probes/lib/index.mjs#checkLimit",
       "probes/lib/speed.mjs#generateCandidates",
       "probes/lib/callers.mjs#generateCandidates",
@@ -19,6 +20,7 @@
     ],
     "modify": [
       "core/probe-kit.mjs#copyFunction",
+      "core/probe-kit.mjs#insertInMethod",
       "core/probe-suggest.mjs#verifyProbe",
       "core/probe-suggest.mjs#suggestProbes",
       "core/presets.mjs#loadPresets",
@@ -46,6 +48,12 @@
       "testCount": 0,
       "anchors": []
     },
+    "core/probe-kit.mjs#insertInMethod": {
+      "count": 0,
+      "prodCount": 0,
+      "testCount": 0,
+      "anchors": []
+    },
     "core/probe-suggest.mjs#verifyProbe": {
       "count": 3,
       "prodCount": 3,
@@ -54,7 +62,7 @@
         {
           "anchor": "core/probe-suggest.mjs#suggestProbes",
           "status": "exact",
-          "line": 192,
+          "line": 184,
           "depth": 1
         },
         {
@@ -223,6 +231,11 @@
       "score": 1
     },
     {
+      "anchor": "core/probe-kit.mjs#findObjectProperty",
+      "similar": "core/probe-kit.mjs#findObjectProperty",
+      "score": 1
+    },
+    {
       "anchor": "probes/lib/index.mjs#checkLimit",
       "similar": "probes/lib/index.mjs#checkLimit",
       "score": 1
@@ -323,6 +336,7 @@
   "violations": [
     "add anchor already exists: core/probe-kit.mjs#copyMethod",
     "add anchor already exists: core/probe-kit.mjs#addPublicMethod",
+    "add anchor already exists: core/probe-kit.mjs#findObjectProperty",
     "add anchor already exists: probes/lib/index.mjs#checkLimit",
     "add anchor already exists: probes/lib/speed.mjs#generateCandidates",
     "add anchor already exists: probes/lib/callers.mjs#generateCandidates",
@@ -335,6 +349,7 @@
     "plan t0207-libraries step 6: Add stack and probe libraries plus stable installation and agent skill setup.",
     "base kept 96c3893 (use --rebase to move it)",
     "modify/remove core/probe-kit.mjs#copyFunction (callers 0: 0 prod, 0 test: none)",
+    "modify/remove core/probe-kit.mjs#insertInMethod (callers 0: 0 prod, 0 test: none)",
     "modify/remove core/probe-suggest.mjs#verifyProbe (callers 3: 3 prod, 0 test: core/probe-suggest.mjs#suggestProbes, bin/pg.mjs#main, core/init.mjs#initProject)",
     "modify/remove core/probe-suggest.mjs#suggestProbes (callers 3: 3 prod, 0 test: bin/pg.mjs#main, core/init.mjs#initProject, core/init.mjs#initMain)",
     "modify/remove core/presets.mjs#loadPresets (callers 5: 5 prod, 0 test: core/hub.mjs#learnPreset, core/init.mjs#detectStacks, core/hub.mjs#stacksFor, core/init.mjs#initProject, core/plan-cli.mjs#matchSolutions)",
@@ -348,6 +363,7 @@
     "modify/remove probes/lib/twin.mjs#generate (callers 0: 0 prod, 0 test: none)",
     "similar: core/probe-kit.mjs#copyMethod (name 1.00)",
     "similar: core/probe-kit.mjs#addPublicMethod (name 1.00)",
+    "similar: core/probe-kit.mjs#findObjectProperty (name 1.00)",
     "similar: probes/lib/index.mjs#checkLimit (name 1.00)",
     "similar: probes/lib/callers.mjs#generateCandidates (name 1.00)",
     "similar: probes/lib/duplicate.mjs#generateCandidates (name 1.00)",
@@ -369,6 +385,7 @@
     "similar: probes/lib/new-surface.mjs#generateCandidates (name 1.00)",
     "! add anchor already exists: core/probe-kit.mjs#copyMethod",
     "! add anchor already exists: core/probe-kit.mjs#addPublicMethod",
+    "! add anchor already exists: core/probe-kit.mjs#findObjectProperty",
     "! add anchor already exists: probes/lib/index.mjs#checkLimit",
     "! add anchor already exists: probes/lib/speed.mjs#generateCandidates",
     "! add anchor already exists: probes/lib/callers.mjs#generateCandidates",
@@ -378,5 +395,5 @@
     "! add anchor already exists: probes/lib/twin.mjs#generateCandidates"
   ],
   "exitCode": 3,
-  "time": "2026-12-18T07:52:39.459Z"
+  "time": "2026-12-22T03:50:32.966Z"
 }

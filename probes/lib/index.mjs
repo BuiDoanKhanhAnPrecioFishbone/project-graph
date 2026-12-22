@@ -33,8 +33,7 @@ export function functionAnchor(symbol) {
 }
 
 export function checkLimit(config) {
-  return Number(config?.probe?.maxSeconds ?? config?.check?.maxSeconds ?? config?.maxSeconds ??
-    config?.hook?.timeoutSeconds ?? 20);
+  return Number(config?.probe?.maxSeconds ?? config?.check?.maxSeconds ?? config?.maxSeconds ?? 20);
 }
 
 export function predictedExit(target, graph, symbols) {

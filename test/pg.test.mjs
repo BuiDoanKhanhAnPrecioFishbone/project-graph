@@ -39,6 +39,7 @@ import { generateCandidates as routeCandidates } from '../probes/lib/route.mjs';
 import { generateCandidates as duplicateCandidates } from '../probes/lib/duplicate.mjs';
 import { generateCandidates as surfaceCandidates } from '../probes/lib/new-surface.mjs';
 import { generateCandidates as twinCandidates } from '../probes/lib/twin.mjs';
+import { checkLimit } from '../probes/lib/index.mjs';
 import { copyMethod, addPublicMethod } from '../core/probe-kit.mjs';
 import { installMain, installedCliPath } from '../core/install.mjs';
 import { installHook } from '../core/hook.mjs';
@@ -2313,6 +2314,50 @@ test('probe generators: verify route, duplicate, new-surface and twin probes on 
     assert.equal(probe.exit, 1);
     assert.ok(probe.expect.includes('Caller.cs#Caller.Call'));
   } finally { await closeFixture(callers); }
+});
+
+test('probe limits ignore hook timeout and mirror twins use the first matching counterpart', async () => {
+  assert.equal(checkLimit({ hook: { timeoutSeconds: 90 } }), 20);
+  assert.equal(checkLimit({ check: { maxSeconds: 7 }, hook: { timeoutSeconds: 90 } }), 7);
+
+  const mirror = await graphFixture({
+    fileName: 'src.ts',
+    source: 'export function unrelated() { return 1; }\n',
+    extraFiles: {
+      'src/locales/en/nav.ts': 'export const text = {\n  intro: \'English\',\n};\n',
+      'src/locales/sv/nav.ts': 'export const text = {\n  intro: \'Svenska\',\n};\n',
+    },
+    twins: {
+      groups: [{
+        id: 'locales',
+        mirror: ['src/locales/en/', 'src/locales/sv/'],
+        policy: 'keep-in-sync',
+      }],
+    },
+  });
+  try {
+    const engine = createLocalEngine({ root: mirror.root });
+    await engine.index();
+    const symbols = await engine.allSymbols();
+    const graph = await engine.projectGraph();
+    const config = JSON.parse(await readFile(join(mirror.root, '.graph', 'graph.json'), 'utf8'));
+    const candidates = twinCandidates({
+      symbols,
+      graph,
+      config,
+      twins: { groups: [{ id: 'locales', mirror: ['src/locales/en/', 'src/locales/sv/'], policy: 'keep-in-sync' }] },
+    });
+    assert.equal(candidates[0].target, 'src/locales/en/nav.ts#text.intro');
+    assert.equal(candidates[0].exit, 1);
+
+    const result = await suggestProbes({ root: mirror.root });
+    const probe = result.probes.find((candidate) => candidate.name === 'twin');
+    assert.ok(probe);
+    assert.equal(probe.target, 'src/locales/en/nav.ts#text.intro');
+    assert.equal(probe.twin, 'locales');
+    assert.equal(probe.exit, 1);
+    assert.match(result.results.find((line) => line.startsWith('probe twin:')), /pass · fail-proof ok/);
+  } finally { await closeFixture(mirror); }
 });
 
 test('probe verification rejects a probe whose no-op proof still passes', async () => {

@@ -140,6 +140,7 @@
         "add": [
           "core/probe-kit.mjs#copyMethod",
           "core/probe-kit.mjs#addPublicMethod",
+          "core/probe-kit.mjs#findObjectProperty",
           "probes/lib/index.mjs#checkLimit",
           "probes/lib/speed.mjs#generateCandidates",
           "probes/lib/callers.mjs#generateCandidates",
@@ -150,6 +151,7 @@
         ],
         "modify": [
           "core/probe-kit.mjs#copyFunction",
+          "core/probe-kit.mjs#insertInMethod",
           "core/probe-suggest.mjs#verifyProbe",
           "core/probe-suggest.mjs#suggestProbes",
           "core/presets.mjs#loadPresets",
