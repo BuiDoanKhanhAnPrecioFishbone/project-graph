@@ -28,8 +28,8 @@ It answers four questions after every agent step:
 
 ## Status
 
-Phase 1 of the [roadmap](docs/ROADMAP.md): the `check`, `dups` and `probe` commands work and are proven on
-.NET and Next.js fixtures.
+Phase 1 of the [roadmap](docs/ROADMAP.md): the `check`, `dups` and `probe` commands work and are proven on a
+.NET + Next.js product of about 2,400 code files (the pilot). Research by Precio Fishbone.
 
 ## Design in one paragraph
 
