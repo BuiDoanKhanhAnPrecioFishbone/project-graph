@@ -6,16 +6,17 @@
       "n": 1,
       "delta": {
         "add": [
+          "core/hub.mjs#isUnder",
           "core/hub.mjs#pruneProjects"
         ],
         "modify": [
           "core/probe.mjs#main",
           "core/probe.mjs#runOne",
           "core/probe-suggest.mjs#command",
-          "core/probe-suggest.mjs#verifyProbe",
           "core/hub.mjs#appendHubLog",
           "core/hub.mjs#hubMain",
-          "bin/pg.mjs#main"
+          "bin/pg.mjs#main",
+          "bin/pg.mjs#usage"
         ],
         "remove": []
       },
