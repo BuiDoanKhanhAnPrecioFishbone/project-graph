@@ -3,8 +3,8 @@ import { existsSync, symlinkSync } from 'node:fs';
 import { cp, mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { basename, join, resolve } from 'node:path';
+import { spawnSync as rawSpawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -49,6 +49,7 @@ import {
   DEFAULT_LOG_ROTATE_BYTES,
   hubMain,
   promoteSolution,
+  pruneProjects,
   readHubSolutions,
   registerProject,
   stats as hubStats,
@@ -58,6 +59,16 @@ const PRODUCT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const FAKE_ROOT = mkdtempSync(join(tmpdir(), 'graph-fake-root-'));
 const TEST_PG_HOME = mkdtempSync(join(tmpdir(), 'graph-test-hub-'));
 process.env.PG_HOME = TEST_PG_HOME;
+function spawnSync(command, args, options = {}) {
+  return rawSpawnSync(command, args, {
+    ...options,
+    env: {
+      ...process.env,
+      ...(options.env ?? {}),
+      PG_HOME: options.env?.PG_HOME ?? process.env.PG_HOME ?? TEST_PG_HOME,
+    },
+  });
+}
 test.after(() => {
   rmSync(FAKE_ROOT, { recursive: true, force: true });
   rmSync(TEST_PG_HOME, { recursive: true, force: true });
@@ -3291,6 +3302,50 @@ test('probe: a command field replaces the default check argv', async () => {
   } finally { await closeFixture(f); }
 });
 
+test('probe: child checks do not register or log, and the parent logs once', async () => {
+  const f = await graphFixture();
+  try {
+    await writeFile(join(f.root, '.graph', 'probes.mjs'), [
+      "import { readFile, writeFile } from 'node:fs/promises';",
+      "import { join } from 'node:path';",
+      'export default [{',
+      "  name: 'guard',",
+      "  edit: async (root) => { const path = join(root, 'src.ts'); const source = await readFile(path, 'utf8'); await writeFile(path, source.replace('return 1;', 'return 2;')); },",
+      "  command: ['check', '--root', '{root}', '--base', 'HEAD', '--json'],",
+      "  expect: ['src.ts#target'],",
+      '  exit: 0,',
+      '}];',
+    ].join('\n') + '\n');
+    assert.equal(f.git(['add', '.graph/probes.mjs']).status, 0);
+    assert.equal(f.git(['commit', '-qm', 'add guard probe']).status, 0);
+    await withHub(async (home) => {
+      const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'probe', '--root', f.root], {
+        cwd: PRODUCT_ROOT, encoding: 'utf8', windowsHide: true,
+      });
+      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+      const projects = JSON.parse(await readFile(join(home, 'projects.json'), 'utf8')).projects;
+      const logs = (await readFile(join(home, 'log.jsonl'), 'utf8')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+      assert.deepEqual(projects.map((project) => project.root), [resolve(f.root)]);
+      assert.equal(logs.length, 1);
+      assert.equal(logs[0].cmd, 'probe');
+      assert.deepEqual(logs[0].counts, { pass: 1, fail: 0 });
+    });
+    await withHub(async (home) => {
+      const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'probe', 'suggest', '--root', f.root], {
+        cwd: PRODUCT_ROOT, encoding: 'utf8', windowsHide: true,
+      });
+      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+      const projects = JSON.parse(await readFile(join(home, 'projects.json'), 'utf8')).projects;
+      const logs = (await readFile(join(home, 'log.jsonl'), 'utf8')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+      assert.deepEqual(projects.map((project) => project.root), [resolve(f.root)]);
+      assert.equal(logs.length, 1);
+      assert.equal(logs[0].cmd, 'probe');
+      assert.ok(logs[0].counts.pass >= 1);
+      assert.equal(logs[0].counts.fail, (result.stdout.match(/^skipped /gm) ?? []).length);
+    });
+  } finally { await closeFixture(f); }
+});
+
 test('view: each changed line is placed once; p equals t', () => {
   const parsed = parseViewPatch([
     'diff --git a/src.ts b/src.ts',
@@ -3524,6 +3579,43 @@ test('hub: check logs exit and duration, and an unwritable hub does not change e
       assert.match(result.summary, /hub unavailable/);
     } finally {
       await closeFixture(f);
+    }
+  });
+});
+
+test('hub: prune removes missing and temporary roots, with dry-run support', async () => {
+  await withHub(async (home) => {
+    const temporary = await mkdtemp(join(tmpdir(), 'graph-hub-prune-'));
+    const missing = join(tmpdir(), `graph-hub-prune-missing-${Date.now()}`);
+    try {
+      registerProject({ root: PRODUCT_ROOT, id: 'product' });
+      registerProject({ root: temporary, id: 'temporary' });
+      registerProject({ root: missing, id: 'missing' });
+      const preview = pruneProjects({ home, dryRun: true });
+      assert.deepEqual(preview.removed.map((project) => project.id).sort(), ['missing', 'temporary']);
+      assert.equal(JSON.parse(await readFile(join(home, 'projects.json'), 'utf8')).projects.length, 3);
+      const result = pruneProjects({ home });
+      assert.deepEqual(result.removed.map((project) => project.id).sort(), ['missing', 'temporary']);
+      assert.deepEqual(JSON.parse(await readFile(join(home, 'projects.json'), 'utf8')).projects.map((project) => project.id), ['product']);
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
+  });
+});
+
+test('hub: PG_HUB_RECORD=0 skips registration and logging', async () => {
+  await withHub(async (home) => {
+    const root = await mkdtemp(join(tmpdir(), 'graph-hub-record-disabled-'));
+    const previous = process.env.PG_HUB_RECORD;
+    process.env.PG_HUB_RECORD = '0';
+    try {
+      const result = appendHubLog({ root, cmd: 'check', exit: 0 }, { root, home });
+      assert.equal(result.ok, true);
+      assert.equal(existsSync(join(home, 'projects.json')), false);
+      assert.equal(existsSync(join(home, 'log.jsonl')), false);
+    } finally {
+      process.env.PG_HUB_RECORD = previous;
+      await rm(root, { recursive: true, force: true });
     }
   });
 });

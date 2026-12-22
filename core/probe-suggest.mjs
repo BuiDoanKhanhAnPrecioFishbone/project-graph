@@ -27,6 +27,7 @@ const GENERATORS = [
 function command(args, cwd) {
   return spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), ...args], {
     cwd, encoding: 'utf8', windowsHide: true,
+    env: { ...process.env, PG_HUB_RECORD: '0' },
   });
 }
 

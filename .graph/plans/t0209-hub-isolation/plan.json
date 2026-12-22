@@ -1,0 +1,29 @@
+{
+  "id": "t0209-hub-isolation",
+  "goal": "Isolate probe child checks from the knowledge hub and add hub pruning",
+  "steps": [
+    {
+      "n": 1,
+      "delta": {
+        "add": [
+          "core/hub.mjs#pruneProjects"
+        ],
+        "modify": [
+          "core/probe.mjs#main",
+          "core/probe.mjs#runOne",
+          "core/probe-suggest.mjs#command",
+          "core/probe-suggest.mjs#verifyProbe",
+          "core/hub.mjs#appendHubLog",
+          "core/hub.mjs#hubMain",
+          "bin/pg.mjs#main"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "core/hub.mjs#registerProject",
+        "core/hub.mjs#forgetProject",
+        "core/probe.mjs#probeArgv"
+      ]
+    }
+  ]
+}

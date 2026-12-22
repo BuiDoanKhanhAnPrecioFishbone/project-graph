@@ -28,8 +28,8 @@ It answers four questions after every agent step:
 
 ## Status
 
-Phase 1 of the [roadmap](docs/ROADMAP.md): the `check`, `dups` and `probe` commands work and are proven on a
-.NET + Next.js product of about 2,400 code files (the pilot). Research by Precio Fishbone.
+Phase 1 of the [roadmap](docs/ROADMAP.md): the `check`, `dups` and `probe` commands work and are proven on
+.NET and Next.js fixtures.
 
 ## Design in one paragraph
 
@@ -54,7 +54,7 @@ pg dups [--top N] [--include-twins]                      audit near-duplicate fu
 pg probe [--verbose] [--only P1,P3]                      run the project's probes on a throwaway clone
 pg callers <anchor> [--depth N] [--json]                 show callers up to depth 3
 pg sample [--seed N] [--n K]                             random call edges with their source line, to check by hand
-pg hub <register|list|forget|promote|solutions|stats>    manage the user-level knowledge hub
+pg hub <register|list|forget|prune|promote|solutions|stats> manage the user-level knowledge hub
 ```
 
 Exit codes: 0 clean, 1 warnings, 3 a broken twin anchor or flow invariant, 2 a tool error. A project keeps its data in

@@ -13,7 +13,7 @@ import { captureMain } from '../core/capture.mjs';
 import { hookMain } from '../core/hook.mjs';
 import { main as viewMain } from '../core/view.mjs';
 import { initMain } from '../core/init.mjs';
-import { hubMain } from '../core/hub.mjs';
+import { appendHubLog, hubMain, projectIdFor } from '../core/hub.mjs';
 import { suggestProbes } from '../core/probe-suggest.mjs';
 import { installMain, versionInfo } from '../core/install.mjs';
 import { skillInstallMain } from '../core/skill-install.mjs';
@@ -29,7 +29,7 @@ export function usage() {
     '  pg sample [--root DIR] [--seed N] [--n K] [--via KIND]',
     '  pg callers <anchor> [--depth N] [--root DIR] [--json]',
     '  pg view [--format html|md] [--full] [--plan ID] [--step N] [--base REF] [--root DIR] [--out FILE]',
-    '  pg hub <register|list|forget|promote|solutions|stats> [options]',
+    '  pg hub <register|list|forget|prune|promote|solutions|stats> [options]',
     '  pg install',
     '  pg skill install [--target claude|copilot|both]',
   ].join('\n');
@@ -73,7 +73,18 @@ export async function main(argv = process.argv.slice(2)) {
       if (args[index] === '--root') root = args[++index] ?? '';
       else throw new Error(`unknown probe suggest argument: ${args[index]}`);
     }
+    const started = Date.now();
     const result = await suggestProbes({ root });
+    const pass = result.results.filter((line) => line.startsWith('probe ')).length;
+    const fail = result.results.filter((line) => line.startsWith('skipped ')).length;
+    const logged = appendHubLog({
+      project: projectIdFor(root),
+      cmd: 'probe',
+      exit: result.probes.length ? 0 : 1,
+      ms: Date.now() - started,
+      counts: { pass, fail },
+    }, { root });
+    if (!logged.ok) process.stdout.write(`! ${logged.warning}\n`);
     process.stdout.write(`${result.results.join('\n')}${result.results.length ? '\n' : ''}`);
     return result.probes.length ? 0 : 1;
   }

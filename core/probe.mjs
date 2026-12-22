@@ -55,15 +55,14 @@ async function runOne(root, probe, verbose) {
     await copyProbeCache(root, cloneRoot, probe);
     await probe.edit(cloneRoot, createProbeKit());
     const started = Date.now();
-    const result = command(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), ...probeArgv(probe, cloneRoot)], PRODUCT_ROOT);
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), ...probeArgv(probe, cloneRoot)], {
+      cwd: PRODUCT_ROOT,
+      encoding: 'utf8',
+      windowsHide: true,
+      env: { ...process.env, PG_HUB_RECORD: '0' },
+    });
     const wallSeconds = Math.round((Date.now() - started) / 100) / 10;
     const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
-    const logResult = appendHubLog({
-      project: projectIdFor(root),
-      cmd: 'probe',
-      exit: result.status ?? 2,
-      ms: Date.now() - started,
-    }, { root });
     const summary = output.split(/\r?\n/)[0] ?? '';
     // A check prints its own time on the summary line; any other command (probe `command`) is timed by the wall clock.
     const reported = Number(/· ([\d.]+) s$/.exec(summary)?.[1]);
@@ -72,7 +71,6 @@ async function runOne(root, probe, verbose) {
     const expected = (probe.expect ?? []).every((pattern) => new RegExp(pattern).test(output));
     const forbidden = (probe.notExpect ?? []).some((pattern) => new RegExp(pattern).test(output));
     const reasons = [];
-    if (!logResult.ok) process.stdout.write(`! ${logResult.warning}\n`);
     if (result.status !== (probe.exit ?? 1)) reasons.push(`expected exit ${probe.exit ?? 1}, got ${result.status}`);
     if (!expected) reasons.push('an expected pattern is missing');
     if (forbidden) reasons.push('a forbidden pattern is present');
@@ -95,10 +93,19 @@ async function runOne(root, probe, verbose) {
 export async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   const root = args.root ?? process.cwd();
+  const started = Date.now();
   const module = await import(pathToFileURL(join(root, '.graph', 'probes.mjs')).href);
   const probes = (module.default ?? []).filter((probe) => !args.only || args.only.has(probe.name) || args.only.has(probe.name.split(/\s+/)[0]));
   let passed = 0;
   for (const probe of probes) if (await runOne(root, probe, args.verbose)) passed++;
+  const logResult = appendHubLog({
+    project: projectIdFor(root),
+    cmd: 'probe',
+    exit: passed === probes.length ? 0 : 1,
+    ms: Date.now() - started,
+    counts: { pass: passed, fail: probes.length - passed },
+  }, { root });
+  if (!logResult.ok) process.stdout.write(`! ${logResult.warning}\n`);
   process.stdout.write(`probes: ${passed}/${probes.length} pass\n`);
   return passed === probes.length ? 0 : 1;
 }

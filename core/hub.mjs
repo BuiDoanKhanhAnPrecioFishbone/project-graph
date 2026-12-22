@@ -9,8 +9,8 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { detectStacks } from './init.mjs';
 import { hubPresetPath } from './presets.mjs';
@@ -145,10 +145,11 @@ export function appendHubLog(entry, {
   home = hubRoot(),
   maxBytes = DEFAULT_LOG_ROTATE_BYTES,
 } = {}) {
+  if (process.env.PG_HUB_RECORD === '0') return { ok: true, recorded: false };
   try {
     mkdirSync(home, { recursive: true });
     const project = entry.project ?? (root ? projectIdFor(root) : null);
-    if (entry.cmd === 'check' && root) touchProject(home, root, project, stacks);
+    if ((entry.cmd === 'check' || entry.cmd === 'probe') && root) touchProject(home, root, project, stacks);
     appendFileSync(logPath(home), `${JSON.stringify({
       at: new Date().toISOString(),
       ...entry,
@@ -162,6 +163,29 @@ export function appendHubLog(entry, {
       warning: `hub unavailable: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
+}
+
+function isUnder(root, parent) {
+  const childPath = resolve(root);
+  const parentPath = resolve(parent);
+  const childRelative = relative(parentPath, childPath);
+  return childRelative === '' ||
+    (childRelative !== '..' && !childRelative.startsWith(`..${sep}`) && !isAbsolute(childRelative));
+}
+
+export function pruneProjects({
+  home = hubRoot(),
+  dryRun = false,
+  tempRoot = tmpdir(),
+} = {}) {
+  const projects = readProjects(home);
+  const removed = projects.filter((project) =>
+    !existsSync(project.root) || isUnder(project.root, tempRoot));
+  if (!dryRun && removed.length) {
+    const removedIds = new Set(removed.map((project) => project.id));
+    atomicWrite(projectsPath(home), { projects: projects.filter((project) => !removedIds.has(project.id)) });
+  }
+  return { removed, remaining: projects.filter((project) => !removed.includes(project)) };
 }
 
 export function readHubSolutions(home = hubRoot()) {
@@ -396,6 +420,15 @@ export function hubMain(argv = process.argv.slice(2)) {
   }
   if (action === 'forget') {
     forgetProject(args[0]);
+    return 0;
+  }
+  if (action === 'prune') {
+    const dryRun = args.includes('--dry-run');
+    const result = pruneProjects({ dryRun });
+    for (const project of result.removed) {
+      process.stdout.write(`${dryRun ? 'would remove' : 'removed'} ${formatProject(project)}\n`);
+    }
+    if (!result.removed.length) process.stdout.write('nothing to prune\n');
     return 0;
   }
   if (action === 'promote') {
