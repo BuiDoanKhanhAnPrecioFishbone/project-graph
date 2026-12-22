@@ -14,7 +14,7 @@ Every phase ends at a gate. The next phase starts only when the gate is met. The
 | 3. Full loop (done) | `plan` with an impact block, `capture`, an agent skill (SKILL.md, Claude Code hooks), brief templates for worker agents | One real feature of the pilot goes through plan, check and capture |
 | 4. View (done, gate revised) | `pg view`: one step's delta as a static page (people) and as Markdown (agents): plan against actual, warnings, callers, look-alikes, changed code | Planned gate: reviewing a step in the UI is faster than reading its diff. Measured with agents: same accuracy and time as the diff, 15% cheaper (see below) |
 | 5. Second project (done) | A different stack: new language plugin, presets, solution recall from the pilot | Set-up in under a day; at least one solution reused |
-| 6. Knowledge hub (next) | User-level `~/.project-graph/` (project list, solution library, check log), probe and preset libraries, packaging | A third project set up in under an hour |
+| 6. Knowledge hub (done) | User-level `~/.project-graph/` (project list, solution library, check log), probe and preset libraries, packaging | A third project set up in under an hour |
 
 ## Where things live
 
@@ -76,6 +76,45 @@ The gate was measured with agents instead of people.
   - caller warnings on test helpers draw agents away from real defects;
   - a defect inside a helper that is new in the same step is invisible to both arms;
   - the human version of the gate is not measured.
+
+## Phase 6 result
+
+**The hub.** A user-level `~/.project-graph/` (or `PG_HOME`) holds:
+- a project registry: `init` and the first check register a project, and `pg hub prune` removes temp and missing
+  roots;
+- a solution library: `pg hub promote` adds a solution, recall reads it from every project, and duplicates are
+  merged by content hash;
+- `log.jsonl`, one line per check, plan impact, probe and capture. `pg hub stats` turns it into the measures below.
+
+Internal checks run by probes never record.
+
+**Libraries:**
+- stack presets: built-in, plus hub presets that `pg hub preset learn` takes from a project, keeping only generic
+  globs;
+- probe generators that `pg init --probes` points at real targets: speed, callers, route, duplicate, new surface and
+  twin. Each probe is kept only if it passes and also fails once its edit is removed, and its expectations come
+  from the graph, not from a recorded run.
+
+**Install.** `pg install` puts a released copy in the hub. `pg hook install` and `pg skill install` point the agent
+hook and the skill at that copy, so a branch under development never runs as the hook.
+
+**Gate: met.** The third project was a .NET solution of about 160 C# files. A fresh agent got one sentence, "set up
+project graph for <repo>", and no product access. It finished in 4 minutes from its first `pg` command (8 minutes
+including agent start-up):
+- 5 generated probes on real code, each with a fail proof;
+- a tuned configuration;
+- hub registration;
+- a plan impact.
+
+It was fast because of the presets and the generated probes. On the second project, writing probes by hand took
+most of the 49 minutes. Solution recall found nothing: the hub had no solution for that stack.
+
+**What the hub showed at once:** the pilot's median check time with a change is about 28 s, over the 20 s target.
+
+**Open:**
+- `pg probe` should copy an uncommitted `.graph/` into its clone;
+- stats should skip pruned projects;
+- the callers probe should prefer a non-test caller.
 
 ## Phase 5 result
 
