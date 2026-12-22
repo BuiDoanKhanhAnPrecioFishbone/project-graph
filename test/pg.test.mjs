@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, symlinkSync } from 'node:fs';
 import { cp, mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1066,6 +1066,10 @@ test('probe-kit: insertInFunction and copyFunction find the function by name, ne
   assert.match(inserted, /function target\(\) \{\n  \/\/ changed/);
   const copy = copyFunction(raw, 'target', 'cloneTarget');
   assert.match(copy, /^export function cloneTarget\(\) \{ return 2; \}/);
+  const arrow = copyFunction('export const target = (value) => { return value; };\n', 'target', 'cloneTarget');
+  assert.match(arrow, /^export function cloneTarget\(value\) \{ return value; \}/);
+  const expression = insertInFunction('export const target = (value) => value + 1;\n', 'target', '  // changed\n');
+  assert.match(expression, /=>\s*\{\n  \/\/ changed\nreturn value \+ 1;\n\};/);
 });
 
 test('scan: a term outside allow, a github_pat_ token and an import outside the repo are each a hit; allowed text is not', async () => {
@@ -2211,6 +2215,106 @@ test('probe generators: JS and C# fixtures provide deterministic candidates', as
   assert.equal(twin.length, 1);
 });
 
+test('probe generators: verify route, duplicate, new-surface and twin probes on C# and callers on C#', async () => {
+  const routed = await graphFixture({
+    fileName: 'Api.cs',
+    source: [
+      '[Route("api")]',
+      'public class ApiController',
+      '{',
+      '  [HttpGet("items")]',
+      '  public int List()',
+      '  {',
+      '    var one = 1;',
+      '    var two = 2;',
+      '    var three = one + two;',
+      '    if (one < two) { return two; }',
+      '    return three > 0 ? three : one;',
+      '  }',
+      '}',
+    ].join('\n') + '\n',
+    extraFiles: {
+      'Twin.cs': [
+        'public class Twin',
+        '{',
+        '  public int List()',
+        '  {',
+        '    var one = 1;',
+        '    var two = 2;',
+        '    var three = one + two;',
+        '    if (one < two) { return two; }',
+        '    return three > 0 ? three : one;',
+        '  }',
+        '}',
+      ].join('\n') + '\n',
+      'Other.cs': [
+        'public class Other',
+        '{',
+        '  public int List()',
+        '  {',
+        '    var one = 1;',
+        '    var two = 2;',
+        '    var three = one + two;',
+        '    if (one < two) { return two; }',
+        '    return three > 0 ? three : one;',
+        '  }',
+        '}',
+      ].join('\n') + '\n',
+    },
+    twins: {
+      groups: [{
+        id: 'api',
+        policy: 'keep-in-sync',
+        members: ['Twin.cs#Twin.List', 'Other.cs#Other.List'],
+      }],
+    },
+  });
+  try {
+    const result = await suggestProbes({ root: routed.root });
+    const byName = new Map(result.probes.map((probe) => [probe.name, probe]));
+    for (const name of ['speed', 'route', 'duplicate', 'new-surface', 'twin']) {
+      assert.ok(byName.has(name), `${name} probe should pass verification`);
+    }
+    assert.equal(byName.get('speed').exit, 0);
+    assert.equal(byName.get('route').exit, 0);
+    assert.deepEqual(byName.get('route').notExpect, ['caller not reviewed: GET /api/items']);
+    assert.equal(byName.get('duplicate').editKind, 'csharp-copy');
+    assert.equal(byName.get('new-surface').expect[0], 'Api.cs#ApiController.pgProbeNewSurface');
+    assert.equal(byName.get('twin').twin, 'api');
+    assert.equal(byName.get('twin').target, 'Twin.cs#Twin.List');
+    assert.equal(byName.get('twin').exit, 1);
+    assert.equal(result.results.filter((line) => line.startsWith('probe ')).length, 5);
+    assert.ok(result.results.some((line) => line.startsWith('skipped callers:')));
+  } finally { await closeFixture(routed); }
+
+  const callers = await graphFixture({
+    fileName: 'Api.cs',
+    source: [
+      'public class Api',
+      '{',
+      '  public int List()',
+      '  {',
+      '    var one = 1;',
+      '    var two = 2;',
+      '    var three = one + two;',
+      '    if (one < two) { return two; }',
+      '    return three > 0 ? three : one;',
+      '  }',
+      '}',
+    ].join('\n') + '\n',
+    extraFiles: {
+      'Caller.cs': 'public class Caller { public int Call(Api api) { return api.List(); } }\n',
+    },
+  });
+  try {
+    const result = await suggestProbes({ root: callers.root });
+    const probe = result.probes.find((candidate) => candidate.name === 'callers');
+    assert.ok(probe);
+    assert.equal(probe.exit, 1);
+    assert.ok(probe.expect.includes('Caller.cs#Caller.Call'));
+  } finally { await closeFixture(callers); }
+});
+
 test('probe verification rejects a probe whose no-op proof still passes', async () => {
   const f = await graphFixture();
   try {
@@ -2223,6 +2327,28 @@ test('probe verification rejects a probe whose no-op proof still passes', async 
     });
     assert.equal(result.pass, true);
     assert.equal(result.failProof, false);
+  } finally { await closeFixture(f); }
+});
+
+test('probe verification ignores an active plan in the source copy', async () => {
+  const f = await graphFixture();
+  try {
+    await mkdir(join(f.root, '.graph', 'out'), { recursive: true });
+    await writeFile(join(f.root, '.graph', 'out', 'active-plan.json'), JSON.stringify({ id: 'p', step: 1 }));
+    await planFixture(f, { delta: { add: [], modify: [], remove: [] } });
+    const result = await verifyProbe(f.root, {
+      name: 'active-plan',
+      edit: async (root, kit) => {
+        const path = join(root, 'src.ts');
+        const raw = await kit.read(path);
+        await kit.write(path, kit.insertInFunction(raw, 'target', '  // pg probe active-plan\n'));
+      },
+      command: ['check', '--root', '{root}', '--base', 'HEAD', '--json'],
+      expect: ['src.ts#target'],
+      exit: 0,
+    });
+    assert.equal(result.pass, true);
+    assert.equal(result.failProof, true);
   } finally { await closeFixture(f); }
 });
 
@@ -2292,6 +2418,13 @@ test('skill install replaces links but refuses a real folder', async () => {
       await skillInstallMain(['--target', 'claude']);
       const destination = join(claude, 'skills', 'project-graph');
       assert.equal(existsSync(destination), true);
+      await rm(destination, { recursive: true, force: true });
+      const oldTarget = await mkdtemp(join(tmpdir(), 'graph-old-skill-'));
+      await writeFile(join(oldTarget, 'SKILL.md'), 'old skill\n');
+      symlinkSync(oldTarget, destination, process.platform === 'win32' ? 'junction' : 'dir');
+      await skillInstallMain(['--target', 'claude']);
+      assert.equal((await readFile(join(destination, 'SKILL.md'), 'utf8')).includes('A probe needs a fail proof;'), true);
+      await rm(oldTarget, { recursive: true, force: true });
       await rm(destination, { recursive: true, force: true });
       await mkdir(destination, { recursive: true });
       await assert.rejects(() => skillInstallMain(['--target', 'claude']), /non-link folder/);

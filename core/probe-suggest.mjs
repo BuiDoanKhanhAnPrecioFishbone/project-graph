@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createLocalEngine } from './engine-local.mjs';
 import { readJsonIfPresent } from './config.mjs';
-import { copyMethod, addPublicMethod } from './probe-kit.mjs';
+import { createProbeKit } from './probe-kit.mjs';
 import { generateCandidates as generateSpeed } from '../probes/lib/speed.mjs';
 import { generateCandidates as generateCallers } from '../probes/lib/callers.mjs';
 import { generateCandidates as generateRoute } from '../probes/lib/route.mjs';
@@ -40,7 +40,8 @@ async function copyAsGit(root) {
     recursive: true,
     filter: (source) => {
       const normalized = source.replaceAll('\\', '/');
-      return !normalized.includes('/.git/') && !normalized.endsWith('/.git');
+      return !normalized.includes('/.git/') && !normalized.endsWith('/.git') &&
+        !normalized.includes('/.graph/out/') && !normalized.includes('/.graph/plans/');
     },
   });
   for (const args of [
@@ -53,6 +54,12 @@ async function copyAsGit(root) {
     const result = git(args, destination);
     if (result.status !== 0) throw new Error(result.stderr || `git ${args[0]} failed`);
   }
+  const cache = join(root, '.graph', 'out', 'index-cache.json');
+  if (existsSync(cache)) {
+    await mkdir(join(destination, '.graph', 'out'), { recursive: true });
+    await copyFile(cache, join(destination, '.graph', 'out', 'index-cache.json'));
+  }
+  await rm(join(destination, '.graph', 'out', 'active-plan.json'), { force: true });
   return destination;
 }
 
@@ -83,33 +90,17 @@ export async function verifyProbe(root, probe) {
   try {
     working = await copyAsGit(root);
     const started = Date.now();
-    const kit = {
-      read: (path) => readFile(path, 'utf8'),
-      write: (path, content) => writeFile(path, content),
-      insertInFunction: (raw, name, line) => {
-        const open = raw.indexOf('{', raw.indexOf(`function ${name}`));
-        return `${raw.slice(0, open + 1)}\n${line}${raw.slice(open + 1)}`;
-      },
-      insertInMethod: (raw, name, line) => {
-        const open = raw.indexOf('{', raw.indexOf(`${name}(`));
-        return `${raw.slice(0, open + 1)}\n${line}${raw.slice(open + 1)}`;
-      },
-      copyMethod,
-      addPublicMethod,
-      copyFunction: (raw, name, newName) => {
-        const marker = new RegExp(`function\\s+${name}\\s*\\(`).exec(raw);
-        if (!marker) throw new Error(`function ${name} not found`);
-        const open = raw.indexOf('{', marker.index);
-        let depth = 0;
-        let close = -1;
-        for (let index = open; index < raw.length; index++) {
-          if (raw[index] === '{') depth++;
-          else if (raw[index] === '}' && --depth === 0) { close = index; break; }
-        }
-        return `export function ${newName}(${raw.slice(marker.index + marker[0].length, close + 1)}`;
-      },
-    };
-    await probe.edit(working, kit);
+    const kit = createProbeKit();
+    try {
+      await probe.edit(working, kit);
+    } catch (error) {
+      return {
+        pass: false,
+        failProof: false,
+        reason: `edit failed: ${error instanceof Error ? error.message : String(error)}`,
+        output: '',
+      };
+    }
     const passResult = command(['check', '--root', working, '--base', 'HEAD', '--json'], PRODUCT_ROOT);
     const pass = satisfies(probe, passResult, started);
 
@@ -179,7 +170,8 @@ export async function suggestProbes({ root = process.cwd(), config, detection = 
             const copy = kit.copyFunction(raw, candidate.sourceName ?? candidate.targetName, candidate.copyFunction);
             await kit.write(targetPath, `${raw}\n${copy}\n`);
           } else if (candidate.editKind === 'csharp-surface') {
-            await kit.write(targetPath, kit.addPublicMethod(raw, candidate.className, candidate.expect[0].split('#').at(-1)));
+            const name = candidate.expect[0].split('#').at(-1).split('.').at(-1);
+            await kit.write(targetPath, kit.addPublicMethod(raw, candidate.className, name));
           } else if (candidate.editKind === 'new-surface') {
             const name = candidate.expect[0].split('#').at(-1);
             await kit.write(targetPath, `${raw}\nexport function ${name}() { return null; }\n`);
@@ -194,7 +186,7 @@ export async function suggestProbes({ root = process.cwd(), config, detection = 
         selected = candidate;
         break;
       }
-      lastReason = !verification.pass ? 'probe did not pass' : 'fail proof did not fail';
+      lastReason = verification.reason ?? (!verification.pass ? 'probe did not pass' : 'fail proof did not fail');
     }
     if (!selected) {
       results.push(`skipped ${label}: ${attempts.length} candidates, none passed (${lastReason})`);

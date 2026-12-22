@@ -28,7 +28,7 @@ export function generateCandidates({ symbols, config }) {
       '}',
     ].join('\n'),
     command: ['check', '--root', '{root}', '--base', 'HEAD', '--json'],
-    expect: [`${target.filePath}#${name}`],
+    expect: [csharp ? `${target.filePath}#${target.className ?? target.name}.${name}` : `${target.filePath}#${name}`],
     exit: 0,
     target: target.filePath,
     filePath: target.filePath,

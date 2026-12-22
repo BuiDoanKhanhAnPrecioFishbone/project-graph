@@ -2,11 +2,36 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 function findFunction(raw, name) {
-  const marker = new RegExp(`function\\s+${name}\\s*\\(`).exec(raw);
-  if (!marker) throw new Error(`function ${name} not found`);
-  const open = raw.indexOf('{', marker.index);
-  if (open < 0) throw new Error(`body for ${name} not found`);
-  return { marker, open };
+  const declaration = new RegExp(`function\\s+${name}\\s*\\(`).exec(raw);
+  if (declaration) {
+    const open = raw.indexOf('{', declaration.index);
+    if (open < 0) throw new Error(`body for ${name} not found`);
+    return { marker: declaration, open, arrowParams: null };
+  }
+  const arrow = new RegExp(`(?:^|\\n)\\s*(?:export\\s+)?(?:const|let|var)\\s+${name}\\s*=\\s*(?:async\\s+)?(?:\\([^\\n]*\\)|[A-Za-z_$][\\w$]*)\\s*=>`).exec(raw);
+  if (!arrow) throw new Error(`function ${name} not found`);
+  const arrowStart = raw.indexOf('=>', arrow.index);
+  const open = raw.indexOf('{', arrowStart + 2);
+  const equals = raw.indexOf('=', arrow.index);
+  const parameterText = raw.slice(equals + 1, arrowStart).trim().replace(/^async\s+/, '').trim();
+  if (open < 0) {
+    const semicolon = raw.indexOf(';', arrowStart + 2);
+    const expressionEnd = semicolon >= 0 ? semicolon : raw.indexOf('\n', arrowStart + 2);
+    return {
+      marker: arrow,
+      open: -1,
+      arrowParams: parameterText.startsWith('(') && parameterText.endsWith(')')
+        ? parameterText.slice(1, -1) : parameterText,
+      expressionStart: arrowStart + 2,
+      expressionEnd: expressionEnd < 0 ? raw.length : expressionEnd,
+    };
+  }
+  return {
+    marker: arrow,
+    open,
+    arrowParams: parameterText.startsWith('(') && parameterText.endsWith(')')
+      ? parameterText.slice(1, -1) : parameterText,
+  };
 }
 
 function findMethod(raw, name) {
@@ -31,7 +56,11 @@ function findBalancedClose(raw, open) {
 }
 
 export function insertInFunction(raw, name, line) {
-  const { open } = findFunction(raw, name);
+  const { open, expressionStart, expressionEnd } = findFunction(raw, name);
+  if (open < 0) {
+    const expression = raw.slice(expressionStart, expressionEnd).trim();
+    return `${raw.slice(0, expressionStart)}{\n${line}return ${expression};\n}${raw.slice(expressionEnd)}`;
+  }
   return `${raw.slice(0, open + 1)}\n${line}${raw.slice(open + 1)}`;
 }
 
@@ -44,9 +73,14 @@ export function insertInMethod(raw, name, line) {
 }
 
 export function copyFunction(raw, name, newName) {
-  const { marker, open } = findFunction(raw, name);
+  const { marker, open, arrowParams, expressionStart, expressionEnd } = findFunction(raw, name);
+  if (open < 0) {
+    const expression = raw.slice(expressionStart, expressionEnd).trim();
+    return `export function ${newName}(${arrowParams}) { return ${expression}; }`;
+  }
   const close = findBalancedClose(raw, open);
   if (close < 0) throw new Error(`body for ${name} not found`);
+  if (arrowParams !== null) return `export function ${newName}(${arrowParams}) ${raw.slice(open, close + 1)}`;
   return `export function ${newName}(${raw.slice(marker.index + marker[0].length, close + 1)}`;
 }
 

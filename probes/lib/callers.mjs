@@ -2,7 +2,7 @@ import { functionAnchor, editFunctionSource, sourceSymbols } from './index.mjs';
 
 export function generateCandidates({ symbols, graph, config }) {
   const byAnchor = new Map(symbols.map((symbol) => [functionAnchor(symbol), symbol]));
-  return (graph.edges ?? [])
+  const candidates = (graph.edges ?? [])
     .filter((edge) => edge.kind === 'CALLS' && edge.from.split('#')[0] !== edge.to.split('#')[0])
     .map((edge) => ({ edge, target: byAnchor.get(edge.to) }))
     .filter((item) => item.target)
