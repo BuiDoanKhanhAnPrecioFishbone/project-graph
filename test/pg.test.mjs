@@ -3466,6 +3466,35 @@ test('probe: child checks do not register or log, and the parent logs once', asy
   } finally { await closeFixture(f); }
 });
 
+test('probe: an uncommitted probe and working twins in .graph/ run, and the uncommitted line is printed', async () => {
+  const f = await graphFixture({ extraFiles: { 'other.ts': 'export function other() { return 1; }\n' } });
+  try {
+    await writeFile(join(f.root, '.graph', 'twins.json'), JSON.stringify({ groups: [{ id: 'wip', policy: 'keep-in-sync', members: ['src.ts#target', 'other.ts#other'] }] }));
+    await writeFile(join(f.root, '.graph', 'probes.mjs'), [
+      "import { readFile, writeFile } from 'node:fs/promises';",
+      "import { join } from 'node:path';",
+      'export default [{',
+      "  name: 'wip twin',",
+      "  edit: async (root) => { const path = join(root, 'src.ts'); const source = await readFile(path, 'utf8'); await writeFile(path, source.replace('return 1;', 'return 2;')); },",
+      "  command: ['check', '--root', '{root}', '--base', 'HEAD', '--json'],",
+      "  expect: ['twin wip: 1/2 changed'],",
+      '  exit: 1,',
+      '}];',
+    ].join('\n') + '\n');
+    const uncommitted = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'probe', '--root', f.root], { cwd: PRODUCT_ROOT, encoding: 'utf8', windowsHide: true });
+    assert.equal(uncommitted.status, 0, `${uncommitted.stdout}\n${uncommitted.stderr}`);
+    assert.match(uncommitted.stdout, /probes ran with the uncommitted \.graph\/ /);
+    assert.match(uncommitted.stdout, /PASS wip twin/);
+    assert.match(uncommitted.stdout, /probes: 1\/1 pass/);
+    assert.equal(f.git(['add', '.graph']).status, 0);
+    assert.equal(f.git(['commit', '-qm', 'commit probe and twins']).status, 0);
+    const committed = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'probe', '--root', f.root], { cwd: PRODUCT_ROOT, encoding: 'utf8', windowsHide: true });
+    assert.equal(committed.status, 0, `${committed.stdout}\n${committed.stderr}`);
+    assert.doesNotMatch(committed.stdout, /uncommitted \.graph\//);
+    assert.match(committed.stdout, /probes: 1\/1 pass/);
+  } finally { await closeFixture(f); }
+});
+
 test('view: each changed line is placed once; p equals t', () => {
   const parsed = parseViewPatch([
     'diff --git a/src.ts b/src.ts',

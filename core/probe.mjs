@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
-import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -25,6 +25,28 @@ async function clone(root) {
   const result = command('git', ['clone', '--quiet', '--no-hardlinks', root, dir], process.cwd());
   if (result.status !== 0) throw new Error(result.stderr || 'git clone failed');
   return dir;
+}
+
+// The probes run against the working .graph/ (not HEAD's), so a probe or twin file added without a commit runs.
+// .graph/out/ is generated output and stays out of the copy.
+export async function syncProbeGraph(source, destination) {
+  const from = join(source, '.graph');
+  if (!existsSync(from)) return false;
+  const to = join(destination, '.graph');
+  await rm(to, { recursive: true, force: true });
+  await cp(from, to, {
+    recursive: true,
+    filter: (path) => relative(from, path).split(/[\\/]/)[0] !== 'out',
+  });
+  return true;
+}
+
+// True when the working .graph/ differs from HEAD's, ignoring generated output under .graph/out/.
+export function graphDiffersFromHead(root) {
+  const result = command('git', ['status', '--porcelain', '--untracked-files=all', '--', '.graph'], root);
+  if (result.status !== 0) return false;
+  return result.stdout.split(/\r?\n/).filter(Boolean)
+    .some((line) => !/^.. \.graph\/out\//.test(line.replaceAll('\\', '/')));
 }
 
 export async function copyProbeCache(source, destination, probe = {}) {
@@ -52,6 +74,7 @@ async function runOne(root, probe, verbose) {
   let cloneRoot;
   try {
     cloneRoot = await clone(root);
+    await syncProbeGraph(root, cloneRoot);
     await copyProbeCache(root, cloneRoot, probe);
     await probe.edit(cloneRoot, createProbeKit());
     const started = Date.now();
@@ -96,6 +119,9 @@ export async function main(argv = process.argv.slice(2)) {
   const started = Date.now();
   const module = await import(pathToFileURL(join(root, '.graph', 'probes.mjs')).href);
   const probes = (module.default ?? []).filter((probe) => !args.only || args.only.has(probe.name) || args.only.has(probe.name.split(/\s+/)[0]));
+  if (graphDiffersFromHead(root)) {
+    process.stdout.write('probes ran with the uncommitted .graph/ (the working copy differs from HEAD)\n');
+  }
   let passed = 0;
   for (const probe of probes) if (await runOne(root, probe, args.verbose)) passed++;
   const logResult = appendHubLog({
