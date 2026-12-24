@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 
 import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
 import { join, relative, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collectDiff } from './git-diff.mjs';
+import { collectDiff, gitStdout } from './git-diff.mjs';
 import { readGraphConfig, matchesGlob } from './config.mjs';
 import { runCheck } from './check.mjs';
 import { baseFor, gitRef } from './base.mjs';
@@ -18,13 +17,7 @@ const isTestPath = (file, config = {}) =>
 const fileOf = (anchor) => String(anchor ?? '').includes('#') ? String(anchor).split('#')[0] : null;
 const shortName = (anchor) => String(anchor ?? '').includes('#') ? String(anchor).split('#').pop() : String(anchor ?? '');
 
-function git(root, args) {
-  const result = spawnSync('git', args, {
-    cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 20 * 1024 * 1024,
-  });
-  if (result.status !== 0) throw new Error(result.stderr || `git ${args.join(' ')} failed`);
-  return result.stdout;
-}
+const git = gitStdout;
 
 function patchText(root, base) {
   const raw = git(root, ['diff', '--unified=3', base, '--']);

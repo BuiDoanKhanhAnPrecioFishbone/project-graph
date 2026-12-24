@@ -51,17 +51,29 @@ export function parseUnifiedDiff(text, untracked = {}) {
   };
 }
 
-function runGit(root, args) {
-  const result = spawnSync('git', args, {
-    cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 20 * 1024 * 1024,
-  });
+// One limit for every git read of a diff or a file list (check, view and audit go through it). Tests lower it with
+// PG_GIT_MAX_BUFFER (bytes); nothing else sets it.
+export const GIT_MAX_BUFFER = 1024 * 1024 * 1024;
+
+export function gitMaxBuffer(env = process.env) {
+  const value = Number(env.PG_GIT_MAX_BUFFER);
+  return Number.isSafeInteger(value) && value > 0 ? value : GIT_MAX_BUFFER;
+}
+
+export function gitStdout(root, args) {
+  const maxBuffer = gitMaxBuffer();
+  const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer });
+  if (result.error?.code === 'ENOBUFS') {
+    throw new Error(`git ${args.join(' ')} output passed the ${maxBuffer}-byte limit (PG_GIT_MAX_BUFFER can raise it); the diff is too large for one read`);
+  }
   if (result.status !== 0) throw new Error(result.stderr || `git ${args.join(' ')} failed`);
   return result.stdout;
 }
 
+
 export function collectDiff(root, base, config) {
-  const raw = runGit(root, ['diff', '--unified=0', base, '--']);
-  const untrackedPaths = runGit(root, ['ls-files', '--others', '--exclude-standard'])
+  const raw = gitStdout(root, ['diff', '--unified=0', base, '--']);
+  const untrackedPaths = gitStdout(root, ['ls-files', '--others', '--exclude-standard'])
     .split(/\r?\n/).filter(Boolean);
   const untracked = {};
   for (const path of untrackedPaths) {

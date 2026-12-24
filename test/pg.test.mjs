@@ -1231,6 +1231,27 @@ test('scan: a term outside allow, a github_pat_ token and an import outside the 
   await rm(root, { recursive: true, force: true });
 });
 
+test('git-diff: a diff over the git output limit fails with a message that says so; under the default limit it passes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'graph-diff-limit-'));
+  const saved = process.env.PG_GIT_MAX_BUFFER;
+  const config = { codeExtensions: ['.ts'], exclude: [], plugins: [] };
+  try {
+    for (const args of [['init'], ['config', 'user.email', 'test@example.invalid'], ['config', 'user.name', 'Test'], ['add', '.'], ['commit', '-m', 'base']]) {
+      if (args[0] === 'add') await writeFile(join(root, 'x.ts'), 'export const base = 0;\n');
+      const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
+      assert.equal(result.status, 0, result.stderr);
+    }
+    await writeFile(join(root, 'x.ts'), Array.from({ length: 200 }, (_, index) => `export const value${index} = ${index};`).join('\n') + '\n');
+    process.env.PG_GIT_MAX_BUFFER = '1000';
+    assert.throws(() => collectDiff(root, 'HEAD', config), /git diff --unified=0 HEAD -- output passed the 1000-byte limit/);
+    delete process.env.PG_GIT_MAX_BUFFER;
+    assert.deepEqual(collectDiff(root, 'HEAD', config).changedFiles, ['x.ts']);
+  } finally {
+    if (saved === undefined) delete process.env.PG_GIT_MAX_BUFFER; else process.env.PG_GIT_MAX_BUFFER = saved;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('cli: --root runs the diff in that directory', async () => {
   const root = await mkdtemp(join(tmpdir(), 'graph-root-'));
   spawnSync('git', ['init', '-q'], { cwd: root });
