@@ -14,7 +14,9 @@ import { comparePlan } from '../core/plan.mjs';
 import { compareTwins } from '../core/twins.mjs';
 import { runCheck } from '../core/check.mjs';
 import { createLocalEngine } from '../core/engine-local.mjs';
-import { auditDuplicates, findDuplicates, formatDuplicate, jaccard as duplicateJaccard } from '../core/dups.mjs';
+import {
+  auditDuplicates, candidatePairs, entryOf, findDuplicates, formatDuplicate, jaccard as duplicateJaccard, scoreEntries,
+} from '../core/dups.mjs';
 import { runPlugins, compareFlowPlan, rangesTouch } from '../core/plugins.mjs';
 import { renderSummary } from '../core/report.mjs';
 import { copyFunction, insertInFunction } from '../core/probe-kit.mjs';
@@ -655,6 +657,109 @@ test('dups: shape-only matches remain candidates when body tokens do not overlap
   })], { dup: { minLines: 4 } }, { groups: [], distinct: [] }, null);
   assert.equal(result.length, 1);
   assert.equal(result[0].shapeOnly, true);
+});
+
+const DUP_BODY_POOL = Array.from({ length: 400 }, (_, index) => `b${index}`);
+const DUP_SHAPE_POOL = Array.from({ length: 120 }, (_, index) => `s${index}`);
+const DUP_NAMES = ['getTotal', 'fetchTotal', 'total', 'orderTotal', 'render', 'handle'];
+
+function seededRandom(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Skewed draws, so common tokens appear in many symbols the way return, if and var do in real code.
+function randomTokens(random, pool, size) {
+  const tokens = new Set();
+  while (tokens.size < size) tokens.add(pool[Math.floor(pool.length * random() ** 3)]);
+  return [...tokens];
+}
+
+function varyTokens(random, base, pool, rate) {
+  const kept = base.filter(() => random() >= rate);
+  const extra = randomTokens(random, pool, Math.floor(random() * (base.length * rate + 1)));
+  return [...new Set([...kept, ...extra])];
+}
+
+function generateDupSymbols(random, count, tag, families) {
+  const symbols = [];
+  for (let index = 0; index < count; index++) {
+    const family = families[Math.floor(random() * families.length)];
+    const bodyRate = random() * 0.6;
+    const shapeRate = random() * 0.15;
+    const roll = random();
+    const body = roll < 0.05 ? []
+      : roll < 0.15 ? randomTokens(random, DUP_BODY_POOL, 1 + Math.floor(random() * 200))
+        : varyTokens(random, family.body, DUP_BODY_POOL, bodyRate);
+    const shape = random() < 0.3
+      ? randomTokens(random, DUP_SHAPE_POOL, 1 + Math.floor(random() * 60))
+      : varyTokens(random, family.shape, DUP_SHAPE_POOL, shapeRate);
+    symbols.push({
+      name: DUP_NAMES[Math.floor(random() * DUP_NAMES.length)],
+      kind: 'Function',
+      filePath: `src/file${Math.floor(random() * 6)}.ts`,
+      startLine: 1,
+      endLine: 6,
+      lines: 6,
+      anchor: `src/${tag}.ts#fn${index}`,
+      bodyTokens: body,
+      bodyShapeTokens: shape,
+    });
+  }
+  return symbols;
+}
+
+test('dups: jaccard over arrays and Sets equals the set formula', () => {
+  const random = seededRandom(7);
+  for (let trial = 0; trial < 200; trial++) {
+    const left = randomTokens(random, DUP_BODY_POOL, 1 + Math.floor(random() * 30));
+    const right = randomTokens(random, DUP_BODY_POOL, 1 + Math.floor(random() * 30));
+    const common = left.filter((token) => right.includes(token)).length;
+    const union = new Set([...left, ...right]).size;
+    assert.equal(duplicateJaccard(left, right), common / union);
+    assert.equal(duplicateJaccard(new Set(left), new Set(right)), common / union);
+  }
+  assert.equal(duplicateJaccard([], []), 1);
+});
+
+test('dups: candidate search equals an all-pairs scan on generated symbols', () => {
+  const dup = { minLines: 4, bodyThreshold: 0.75, shapeThreshold: 0.9, nameBodyThreshold: 0.45 };
+  let compared = 0;
+  let shapeOnly = 0;
+  let namePass = 0;
+  for (let seed = 1; seed <= 40; seed++) {
+    const random = seededRandom(seed);
+    const families = Array.from({ length: 10 }, () => ({
+      body: randomTokens(random, DUP_BODY_POOL, 1 + Math.floor(random() * 200)),
+      shape: randomTokens(random, DUP_SHAPE_POOL, 1 + Math.floor(random() * 60)),
+    }));
+    const existing = generateDupSymbols(random, 80, 'old', families).map(entryOf);
+    const currents = generateDupSymbols(random, 25, 'new', families).map(entryOf);
+    const expected = [];
+    for (const current of currents) {
+      for (const other of existing) {
+        if (current.anchor === other.anchor) continue;
+        if (current.symbol.filePath === other.symbol.filePath && current.symbol.name === other.symbol.name) continue;
+        const match = scoreEntries(current, other, dup);
+        if (match) expected.push([current.anchor, other.anchor, match.body, match.shape, match.name, match.shapeOnly]);
+      }
+    }
+    const actual = candidatePairs(currents, existing, dup)
+      .map(({ current, other, match }) => [current.anchor, other.anchor, match.body, match.shape, match.name, match.shapeOnly]);
+    assert.deepEqual(actual, expected, `seed ${seed}`);
+    compared += expected.length;
+    shapeOnly += expected.filter((pair) => pair[5]).length;
+    namePass += expected.filter((pair) => pair[4]).length;
+  }
+  assert.ok(compared > 100, `only ${compared} matching pairs were generated`);
+  assert.ok(shapeOnly > 0, 'no shape-only pair was generated');
+  assert.ok(namePass > 0, 'no same-name pair was generated');
 });
 
 test('dups: a TS copy with every parameter and local renamed is flagged by shape', () => {

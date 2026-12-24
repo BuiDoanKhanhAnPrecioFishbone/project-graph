@@ -18,13 +18,23 @@ function normalizedName(name) {
 const tokensOf = (value) => Array.isArray(value) ? value : value instanceof Set ? [...value] : String(value ?? '').split('\u0000').filter(Boolean);
 const shapeOf = (symbol) => symbol.bodyShapeTokens ?? symbol.bodyTokens;
 
-function jaccard(a = [], b = []) {
-  const left = new Set(tokensOf(a));
-  const right = new Set(tokensOf(b));
+const FILTER_SLACK = 1e-9;
+
+function asSet(value) {
+  return value instanceof Set ? value : new Set(tokensOf(value));
+}
+
+// Jaccard of two token Sets. It walks the smaller Set and copies neither one.
+function jaccardSets(left, right) {
   if (!left.size && !right.size) return 1;
+  const [small, large] = left.size <= right.size ? [left, right] : [right, left];
   let intersection = 0;
-  for (const token of left) if (right.has(token)) intersection++;
+  for (const token of small) if (large.has(token)) intersection++;
   return intersection / (left.size + right.size - intersection || 1);
+}
+
+function jaccard(a = [], b = []) {
+  return jaccardSets(asSet(a), asSet(b));
 }
 
 function isTest(symbol, config = {}) {
@@ -69,71 +79,138 @@ function candidate(symbol, other, dup) {
   return { body, shape, name: sameName, shapeOnly: !rawPass && shapePass };
 }
 
+const bodyFloor = (dup) => Math.min(dup.bodyThreshold, dup.nameBodyThreshold);
+
+// Set-level view of one symbol, built once per findDuplicates call.
+export function entryOf(symbol) {
+  return {
+    symbol,
+    anchor: anchor(symbol),
+    body: new Set(tokensOf(symbol.bodyTokens)),
+    shape: new Set(tokensOf(shapeOf(symbol))),
+  };
+}
+
+// The duplicate rule for one pair: body Jaccard passes bodyThreshold (or nameBodyThreshold with the same name),
+// or shape Jaccard passes shapeThreshold.
+export function scoreEntries(current, other, dup) {
+  const body = jaccardSets(current.body, other.body);
+  const shape = jaccardSets(current.shape, other.shape);
+  const sameName = normalizedName(current.symbol.name) === normalizedName(other.symbol.name);
+  const rawPass = body >= dup.bodyThreshold || (sameName && body >= dup.nameBodyThreshold);
+  const shapePass = shape >= dup.shapeThreshold;
+  if (!rawPass && !shapePass) return null;
+  return { body, shape, name: sameName, shapeOnly: !rawPass && shapePass };
+}
+
+// Jaccard(A, B) <= min(|A|, |B|) / max(|A|, |B|), so a size ratio below a path's threshold cannot pass that path.
+function ratioCanPass(a, b, threshold) {
+  if (a === 0 && b === 0) return true;
+  return Math.min(a, b) / Math.max(a, b) >= threshold - FILTER_SLACK;
+}
+
+function sizeCanPass(current, other, dup) {
+  return ratioCanPass(current.body.size, other.body.size, bodyFloor(dup)) ||
+    ratioCanPass(current.shape.size, other.shape.size, dup.shapeThreshold);
+}
+
+// Prefix filter for one token path (exact for Jaccard). Tokens are ordered rarest first, by document frequency over
+// the existing symbols and then by text. Two sets with Jaccard >= t always share a token in their prefixes of length
+// |s| - ceil(t|s|) + 1, so the index holds only those prefixes. A threshold that is not positive turns the path off:
+// every existing symbol is a candidate. Empty sets are kept apart, because two empty sets have Jaccard 1.
+function buildPathIndex(entries, pick, threshold) {
+  if (!(threshold > 0)) {
+    const everyone = entries.map((_, index) => index);
+    return { query: () => everyone };
+  }
+  const frequency = new Map();
+  for (const entry of entries) {
+    for (const token of pick(entry)) frequency.set(token, (frequency.get(token) ?? 0) + 1);
+  }
+  const byRarity = (a, b) => (frequency.get(a) ?? 0) - (frequency.get(b) ?? 0) || (a < b ? -1 : a > b ? 1 : 0);
+  // A rank per indexed token, rarest first. A token no existing symbol has gets -1 and sorts first; it can never
+  // match, and every common token still has the same rank on both sides, which is all the filter needs.
+  const rankOf = new Map([...frequency.keys()].sort(byRarity).map((token, rank) => [token, rank]));
+  const prefixOf = (set) => {
+    const ranks = [...set].map((token) => rankOf.get(token) ?? -1).sort((a, b) => a - b);
+    const length = Math.max(1, set.size - Math.ceil(threshold * set.size - FILTER_SLACK) + 1);
+    return ranks.slice(0, length);
+  };
+  const postings = new Array(rankOf.size);
+  const emptyEntries = [];
+  entries.forEach((entry, index) => {
+    const set = pick(entry);
+    if (!set.size) {
+      emptyEntries.push(index);
+      return;
+    }
+    for (const rank of prefixOf(set)) (postings[rank] ??= []).push(index);
+  });
+  return {
+    query(set) {
+      if (!set.size) return emptyEntries;
+      const found = [];
+      for (const rank of prefixOf(set)) {
+        if (rank < 0) continue;
+        for (const index of postings[rank] ?? []) found.push(index);
+      }
+      return found;
+    },
+  };
+}
+
+// Every (current, other) pair that passes the duplicate rule, in `existing` order for each current. The prefix and
+// size filters only skip pairs that cannot pass, so the result equals an all-pairs scan.
+export function candidatePairs(currents, existing, dup = DEFAULTS) {
+  const bodyIndex = buildPathIndex(existing, (entry) => entry.body, bodyFloor(dup));
+  const shapeIndex = buildPathIndex(existing, (entry) => entry.shape, dup.shapeThreshold);
+  const pairs = [];
+  for (const current of currents) {
+    const indices = [...new Set([...bodyIndex.query(current.body), ...shapeIndex.query(current.shape)])]
+      .sort((a, b) => a - b);
+    for (const index of indices) {
+      const other = existing[index];
+      if (current.anchor === other.anchor) continue;
+      if (current.symbol.filePath === other.symbol.filePath && current.symbol.name === other.symbol.name) continue;
+      if (!sizeCanPass(current, other, dup)) continue;
+      const match = scoreEntries(current, other, dup);
+      if (match) pairs.push({ current, other, match });
+    }
+  }
+  return pairs;
+}
+
 export function findDuplicates(changed, all, config = {}, twins = { groups: [], distinct: [] }, plan = null) {
   const dup = { ...DEFAULTS, ...(config.dup ?? {}) };
   const excluded = [...(config.exclude ?? []), ...(dup.exclude ?? [])];
   const candidates = [];
   let dismissed = 0;
-  const existing = all.filter((symbol) => eligible(symbol, config, excluded));
-  const tokenSets = new Map(existing.map((symbol) => [symbol, {
-    body: new Set(tokensOf(symbol.bodyTokens)),
-    shape: new Set(tokensOf(shapeOf(symbol))),
-  }]));
-  const tokenOwners = new Map();
-  for (const symbol of existing) {
-    const tokens = tokenSets.get(symbol);
-    for (const token of new Set([...tokens.body, ...tokens.shape])) {
-      if (!tokenOwners.has(token)) tokenOwners.set(token, []);
-      tokenOwners.get(token).push(symbol);
+  const existing = all.filter((symbol) => eligible(symbol, config, excluded)).map(entryOf);
+  const currents = changed.filter((symbol) =>
+    (symbol.change == null || symbol.change === 'added') && eligible(symbol, config, excluded)).map(entryOf);
+  for (const { current, other, match } of candidatePairs(currents, existing, dup)) {
+    const currentAnchor = current.anchor;
+    if (isDistinct(current.symbol, other.symbol, twins)) {
+      dismissed++;
+      continue;
     }
-  }
-  for (const current of changed.filter((symbol) =>
-    (symbol.change == null || symbol.change === 'added') && eligible(symbol, config, excluded))) {
-    const currentAnchor = anchor(current);
-    const currentTokens = {
-      body: new Set(tokensOf(current.bodyTokens)),
-      shape: new Set(tokensOf(shapeOf(current))),
-    };
-    const possible = new Set();
-    for (const token of new Set([...currentTokens.body, ...currentTokens.shape])) {
-      for (const other of tokenOwners.get(token) ?? []) possible.add(other);
-    }
-    for (const other of existing) {
-      if (!possible.has(other)) continue;
-      if (currentAnchor === anchor(other)) continue;
-      if (current.filePath === other.filePath && current.name === other.name) continue;
-      const otherTokens = tokenSets.get(other);
-      const body = jaccard(currentTokens.body, otherTokens.body);
-      const shape = jaccard(currentTokens.shape, otherTokens.shape);
-      const sameName = normalizedName(current.name) === normalizedName(other.name);
-      const rawPass = body >= dup.bodyThreshold || (sameName && body >= dup.nameBodyThreshold);
-      const shapePass = shape >= dup.shapeThreshold;
-      const match = !rawPass && !shapePass ? null : {
-        body, shape, name: sameName, shapeOnly: !rawPass && shapePass,
-      };
-      if (!match) continue;
-      if (isDistinct(current, other, twins)) {
-        dismissed++;
-        continue;
-      }
-      const group = twinGroup(anchor(other), twins);
-      const currentGroup = twinGroup(currentAnchor, twins);
-      if (areTwinAnchors(currentAnchor, anchor(other), twins)) continue;
-      const suggestGroup = group && currentGroup?.id !== group.id;
-      candidates.push({
-        newAnchor: currentAnchor,
-        existingAnchor: anchor(other),
-        existingFile: other.filePath,
-        existingStart: other.startLine,
-        existingEnd: other.endLine,
-        body: match.body,
-        shape: match.shape,
-        name: match.name,
-        shapeOnly: match.shapeOnly,
-        suggestion: suggestGroup ? `add ${currentAnchor} to twin group ${group.id}` : '',
-        note: plan?.reuse?.some((reuse) => reuse === anchor(other)) ? 'plan said reuse it' : '',
-      });
-    }
+    const group = twinGroup(other.anchor, twins);
+    const currentGroup = twinGroup(currentAnchor, twins);
+    if (areTwinAnchors(currentAnchor, other.anchor, twins)) continue;
+    const suggestGroup = group && currentGroup?.id !== group.id;
+    candidates.push({
+      newAnchor: currentAnchor,
+      existingAnchor: other.anchor,
+      existingFile: other.symbol.filePath,
+      existingStart: other.symbol.startLine,
+      existingEnd: other.symbol.endLine,
+      body: match.body,
+      shape: match.shape,
+      name: match.name,
+      shapeOnly: match.shapeOnly,
+      suggestion: suggestGroup ? `add ${currentAnchor} to twin group ${group.id}` : '',
+      note: plan?.reuse?.some((reuse) => reuse === other.anchor) ? 'plan said reuse it' : '',
+    });
   }
   const unique = new Map();
   for (const item of candidates) {
