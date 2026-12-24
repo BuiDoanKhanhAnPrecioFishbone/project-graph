@@ -27,14 +27,12 @@
       "delta": {
         "add": [],
         "modify": [
-          "core/check.mjs#runCheck",
-          "core/index-cache.mjs#indexFiles"
+          "core/dups.mjs#findDuplicates"
         ],
         "remove": []
       },
       "reuse": [
-        "core/index-cache.mjs#cacheSummary",
-        "core/check.mjs#runCheck"
+        "core/dups.mjs#findDuplicates"
       ]
     },
     {

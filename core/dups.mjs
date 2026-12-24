@@ -79,6 +79,14 @@ export function findDuplicates(changed, all, config = {}, twins = { groups: [], 
     body: new Set(tokensOf(symbol.bodyTokens)),
     shape: new Set(tokensOf(shapeOf(symbol))),
   }]));
+  const tokenOwners = new Map();
+  for (const symbol of existing) {
+    const tokens = tokenSets.get(symbol);
+    for (const token of new Set([...tokens.body, ...tokens.shape])) {
+      if (!tokenOwners.has(token)) tokenOwners.set(token, []);
+      tokenOwners.get(token).push(symbol);
+    }
+  }
   for (const current of changed.filter((symbol) =>
     (symbol.change == null || symbol.change === 'added') && eligible(symbol, config, excluded))) {
     const currentAnchor = anchor(current);
@@ -86,7 +94,12 @@ export function findDuplicates(changed, all, config = {}, twins = { groups: [], 
       body: new Set(tokensOf(current.bodyTokens)),
       shape: new Set(tokensOf(shapeOf(current))),
     };
+    const possible = new Set();
+    for (const token of new Set([...currentTokens.body, ...currentTokens.shape])) {
+      for (const other of tokenOwners.get(token) ?? []) possible.add(other);
+    }
     for (const other of existing) {
+      if (!possible.has(other)) continue;
       if (currentAnchor === anchor(other)) continue;
       if (current.filePath === other.filePath && current.name === other.name) continue;
       const otherTokens = tokenSets.get(other);

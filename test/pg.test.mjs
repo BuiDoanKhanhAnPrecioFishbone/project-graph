@@ -647,6 +647,16 @@ test('dups: a copied body under a new name is a candidate (body >= 0.75)', () =>
   assert.equal(result[0].body >= 0.75, true);
 });
 
+test('dups: shape-only matches remain candidates when body tokens do not overlap', () => {
+  const result = findDuplicates([dupSymbol('newThing', ['new-only'], {
+    bodyShapeTokens: ['return', '$1', '.', 'map', '(', ')'],
+  })], [dupSymbol('oldThing', ['old-only'], {
+    bodyShapeTokens: ['return', '$1', '.', 'map', '(', ')'],
+  })], { dup: { minLines: 4 } }, { groups: [], distinct: [] }, null);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].shapeOnly, true);
+});
+
 test('dups: a TS copy with every parameter and local renamed is flagged by shape', () => {
   const oldSource = `export function oldThing(source, limit) {
   const values = source.map((entry) => entry + limit);
