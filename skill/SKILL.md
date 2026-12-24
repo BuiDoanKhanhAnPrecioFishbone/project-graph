@@ -35,6 +35,8 @@ original exit code and prints one warning.
 `pg hub warnings` lists each warning a check logged with its id, kind, outcome (resolved, dismissed, left, open) and
 first anchor; `pg hub mark <id> catch|false` records whether a warning found a real defect or was a false alarm. Agents do
 not mark: a person marks catches and false alarms.
+`pg audit [--ref origin/main] [--since 7d]` checks the twins of a ref over a window on a clean checkout and lists any
+group whose members changed on one side only (exit 1); it does not change the repository it reads.
 
 After changing an indexer or plugin, diff its symbols against the previous version and read what was lost.
 A probe needs a fail proof; never loosen a probe limit to make it pass.
