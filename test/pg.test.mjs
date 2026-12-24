@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { cp, mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, readdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -27,6 +27,7 @@ import { formatSampleEdge, sampleEdges } from '../core/sample.mjs';
 import { facts as csharpFacts } from '../plugins/lang-csharp/index.mjs';
 import { jaccard, nameTokens, planAnchors, planHash, planStep, selectedPlanSteps } from '../core/plan.mjs';
 import { probeArgv } from '../core/probe.mjs';
+import { auditWindow, withCheckout } from '../core/audit.mjs';
 import { actualAnchorList, prediction, syntheticDiff } from '../core/plan-cli.mjs';
 import { captureMain, captureStep } from '../core/capture.mjs';
 import {
@@ -3530,6 +3531,156 @@ test('probe: an uncommitted probe and working twins in .graph/ run, and the unco
     assert.doesNotMatch(committed.stdout, /uncommitted \.graph\//);
     assert.match(committed.stdout, /probes: 1\/1 pass/);
   } finally { await closeFixture(f); }
+});
+
+const AUDIT_TWINS = {
+  'a.ts': 'export function alpha() { return 1; }\n',
+  'b.ts': 'export function beta() { return 1; }\n',
+  '.graph/twins.json': JSON.stringify({ groups: [{ id: 'pair', policy: 'keep-in-sync', members: ['a.ts#alpha', 'b.ts#beta'] }] }),
+};
+
+// A repository whose commits are dated `daysAgo` before now. The first commit carries a graph config unless told not to.
+async function auditRepo(commits, { graphConfig = true } = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'graph-audit-'));
+  const git = (args, env = {}) => spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true, env: { ...process.env, ...env } });
+  assert.equal(git(['init', '-q']).status, 0);
+  assert.equal(git(['config', 'user.email', 'test@example.invalid']).status, 0);
+  assert.equal(git(['config', 'user.name', 'Project Graph Tests']).status, 0);
+  for (const [index, commit] of commits.entries()) {
+    const files = {
+      ...(index === 0 && graphConfig ? {
+        '.graph/graph.json': JSON.stringify({ engine: 'local', codeExtensions: ['.ts'], exclude: ['.graph/**'], testGlobs: ['**/tests/**', '**/*.test.*'], pageGlobs: [] }),
+      } : {}),
+      ...commit.files,
+    };
+    for (const [file, contents] of Object.entries(files)) {
+      await mkdir(join(root, file, '..'), { recursive: true });
+      await writeFile(join(root, file), contents);
+    }
+    const when = new Date(Date.now() - commit.daysAgo * 86_400_000).toISOString();
+    assert.equal(git(['add', '-A']).status, 0);
+    assert.equal(git(['commit', '-qm', commit.subject], { GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when }).status, 0);
+  }
+  return { root, git, cleanup: () => rm(root, { recursive: true, force: true }) };
+}
+
+function runAudit(root, extra = []) {
+  return spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'audit', '--root', root, '--ref', 'HEAD', '--since', '7d', ...extra], {
+    cwd: PRODUCT_ROOT, encoding: 'utf8', windowsHide: true,
+  });
+}
+
+test('audit: a twin pair changed on both sides is in sync (exit 0); one side changed is out of sync (exit 1) and names the unchanged member', async () => {
+  const both = await auditRepo([
+    { daysAgo: 40, subject: 'base', files: AUDIT_TWINS },
+    { daysAgo: 2, subject: 'change both', files: { 'a.ts': 'export function alpha() { return 2; }\n', 'b.ts': 'export function beta() { return 2; }\n' } },
+  ]);
+  try {
+    const result = runAudit(both.root, ['--json']);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    const report = JSON.parse(result.stdout);
+    assert.deepEqual(report.outOfSync, []);
+    assert.equal(report.commits, 1);
+    assert.equal(report.base, both.git(['rev-parse', 'HEAD~1']).stdout.trim());
+    assert.equal(report.tip, both.git(['rev-parse', 'HEAD']).stdout.trim());
+  } finally { await both.cleanup(); }
+
+  const one = await auditRepo([
+    { daysAgo: 40, subject: 'base', files: AUDIT_TWINS },
+    { daysAgo: 2, subject: 'only alpha', files: { 'a.ts': 'export function alpha() { return 2; }\n' } },
+  ]);
+  try {
+    await withHub(async (home) => {
+      const result = runAudit(one.root, ['--json']);
+      assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+      const report = JSON.parse(result.stdout);
+      assert.equal(report.outOfSync.length, 1);
+      const [group] = report.outOfSync;
+      assert.equal(group.group, 'pair');
+      assert.deepEqual(group.changed.map((item) => item.anchor), ['a.ts#alpha']);
+      assert.deepEqual(group.unchanged, ['b.ts#beta']);
+      assert.match(group.changed[0].commits[0], /only alpha$/);
+      assert.match(group.id, /^[0-9a-f]{8}$/);
+      const logged = (await readFile(join(home, 'log.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+      const line = logged.find((entry) => entry.cmd === 'audit');
+      assert.ok(line, 'one audit line is logged');
+      assert.deepEqual(line.outOfSync, [group.id]);
+      assert.equal(line.commits, 1);
+      assert.equal(line.base, report.base);
+      assert.equal(line.tip, report.tip);
+      assert.equal(line.root, resolve(one.root));
+      assert.equal(line.warnings[0].id, group.id);
+    });
+  } finally { await one.cleanup(); }
+});
+
+test('audit: a window with no commits (tip older than --since) is empty and exits 0', async () => {
+  const old = await auditRepo([{ daysAgo: 40, subject: 'old', files: AUDIT_TWINS }]);
+  try {
+    const result = runAudit(old.root, ['--json']);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.commits, 0);
+    assert.equal(report.base, report.tip);
+  } finally { await old.cleanup(); }
+});
+
+test('audit: with no commit older than --since the base is the root commit, and the output says so', async () => {
+  const recent = await auditRepo([
+    { daysAgo: 2, subject: 'first', files: AUDIT_TWINS },
+    { daysAgo: 1, subject: 'both', files: { 'a.ts': 'export function alpha() { return 2; }\n', 'b.ts': 'export function beta() { return 2; }\n' } },
+  ]);
+  try {
+    const result = runAudit(recent.root, ['--json']);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.base, recent.git(['rev-list', '--max-parents=0', 'HEAD']).stdout.trim());
+    assert.match(report.baseSource, /^root commit/);
+    assert.equal(report.commits, 1);
+  } finally { await recent.cleanup(); }
+});
+
+test('audit: a missing ref is a tool error (exit 2)', async () => {
+  const repo = await auditRepo([{ daysAgo: 2, subject: 'only', files: AUDIT_TWINS }]);
+  try {
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'audit', '--root', repo.root, '--ref', 'no-such-ref'], {
+      cwd: PRODUCT_ROOT, encoding: 'utf8', windowsHide: true,
+    });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /ref no-such-ref does not resolve/);
+  } finally { await repo.cleanup(); }
+});
+
+test('audit: the temporary checkout is removed after a tool error', async () => {
+  const repo = await auditRepo([{ daysAgo: 2, subject: 'no config', files: { 'a.ts': 'export function alpha() { return 1; }\n' } }], { graphConfig: false });
+  const tempDir = await mkdtemp(join(tmpdir(), 'graph-audit-temp-'));
+  try {
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'audit', '--root', repo.root, '--ref', 'HEAD'], {
+      cwd: PRODUCT_ROOT, encoding: 'utf8', windowsHide: true,
+      env: { ...process.env, TMPDIR: tempDir, TEMP: tempDir, TMP: tempDir },
+    });
+    assert.equal(result.status, 2, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stderr, /Missing graph configuration/);
+    assert.deepEqual(await readdir(tempDir), []);
+    assert.equal(repo.git(['worktree', 'list', '--porcelain']).stdout.split('\n').filter((line) => line.startsWith('worktree ')).length, 1);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+    await repo.cleanup();
+  }
+});
+
+test('hub report: an Audit section shows the latest audit per project, its out-of-sync count, or "no audit"', () => {
+  const now = Date.parse('2026-12-25T12:00:00Z');
+  const period = [
+    { at: '2026-12-24T10:00:00.000Z', cmd: 'check', project: 'alpha', ms: 10, counts: { surface: 1 }, warnings: [] },
+    { at: '2026-12-24T10:00:00.000Z', cmd: 'check', project: 'beta', ms: 10, counts: { surface: 1 }, warnings: [] },
+    { at: '2026-12-21T10:00:00.000Z', cmd: 'audit', project: 'alpha', ref: 'origin/main', base: 'aaaaaaa1', tip: 'bbbbbbb2', commits: 3, outOfSync: ['1a2b3c4d'], warnings: [] },
+    { at: '2026-12-22T10:00:00.000Z', cmd: 'audit', project: 'alpha', ref: 'origin/main', base: 'ccccccc3', tip: 'ddddddd4', commits: 5, outOfSync: [], warnings: [] },
+  ];
+  const text = renderReport({ period, previous: [], marks: new Map(), now, span: 7 * 86_400_000, since: '7d' });
+  assert.match(text, /## Audit/);
+  assert.match(text, /\| alpha \| 2026-12-22 · origin\/main · ccccccc\.\.ddddddd · 5 commits \| 0 \|/);
+  assert.match(text, /\| beta \| no audit \| - \|/);
 });
 
 test('view: each changed line is placed once; p equals t', () => {

@@ -283,6 +283,10 @@ function projectName(entry) {
   return entry.project ?? 'n/a';
 }
 
+function shortSha(sha) {
+  return String(sha ?? '').slice(0, 7);
+}
+
 function isoDay(time) {
   return new Date(time).toISOString().slice(0, 10);
 }
@@ -323,6 +327,18 @@ export function renderReport({
       const withPrevious = (value, old) => (before ? `${value} (was ${old})` : `${value}`);
       const cleanText = current.stepsChecked ? `${current.cleanSteps}/${current.stepsChecked}` : 'n/a';
       out.push(`| ${cell(name)} | ${withPrevious(current.changed, before?.changed)} | ${withPrevious(current.median == null ? 'n/a' : Math.round(current.median), before ? (before.median == null ? 'n/a' : Math.round(before.median)) : null)} | ${withPrevious(current.warnings, before?.warnings)} | ${withPrevious(current.resolved, before?.resolved)} | ${withPrevious(current.dismissed, before?.dismissed)} | ${withPrevious(current.left, before?.left)} | ${withPrevious(current.open, before?.open)} | ${cleanText} | ${withPrevious(current.catches, before?.catches)} | ${withPrevious(current.falseAlarms, before?.falseAlarms)} |`);
+    }
+  }
+
+  const audits = period.filter((entry) => entry.cmd === 'audit');
+  const auditNames = [...new Set([...names, ...audits.map(projectName)])].sort();
+  if (auditNames.length) {
+    out.push('', '## Audit', '', '| Project | Latest audit | Out of sync |', '| --- | --- | --- |');
+    for (const name of auditNames) {
+      const latest = orderLog(audits.filter((entry) => projectName(entry) === name)).at(-1)?.entry;
+      out.push(latest
+        ? `| ${cell(name)} | ${cell(`${String(latest.at ?? '').slice(0, 10)} · ${latest.ref} · ${shortSha(latest.base)}..${shortSha(latest.tip)} · ${latest.commits} commits`)} | ${(latest.outOfSync ?? []).length} |`
+        : `| ${cell(name)} | no audit | - |`);
     }
   }
 

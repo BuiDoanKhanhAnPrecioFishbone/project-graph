@@ -17,10 +17,11 @@ import { appendHubLog, hubMain, projectIdFor } from '../core/hub.mjs';
 import { suggestProbes } from '../core/probe-suggest.mjs';
 import { installMain, versionInfo } from '../core/install.mjs';
 import { skillInstallMain } from '../core/skill-install.mjs';
+import { auditMain } from '../core/audit.mjs';
 
 export function usage() {
   return [
-    'Usage: pg <init|check|dups|callers|probe|sample|plan|capture|hook|view|hub|install|skill|view-probe> [options]',
+    'Usage: pg <init|check|dups|callers|probe|sample|plan|capture|hook|view|hub|audit|install|skill|view-probe> [options]',
     '  pg init [--root DIR] [--dry-run] [--force] [--probes]',
     '  pg check [--root DIR] [--base REF] [--plan ID] [--step N] [--json]',
     '  pg dups [--root DIR] [--top N] [--min-body X] [--include-twins]',
@@ -31,6 +32,7 @@ export function usage() {
     '  pg view [--format html|md] [--full] [--plan ID] [--step N] [--base REF] [--root DIR] [--out FILE]',
     '  pg hub <register|list|forget|prune|promote|solutions|stats|warnings|mark|report> [options]',
     '  pg hub mark <id> catch|false [--note "..."] [--project P]   (warning ids come from pg hub warnings)',
+    '  pg audit [--root DIR] [--ref REF] [--since 7d] [--json]',
     '  pg install',
     '  pg skill install [--target claude|copilot|both]',
   ].join('\n');
@@ -58,6 +60,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (command === 'hook') return hookMain(args);
   if (command === 'view') return viewMain(args);
   if (command === 'hub') return hubMain(args);
+  if (command === 'audit') return auditMain(args);
   if (command === 'install') {
     const result = await installMain(args);
     process.stdout.write(`installed ${result.version} (${result.sha}) -> ${result.target}\n`);

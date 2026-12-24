@@ -345,7 +345,7 @@ function median(values) {
   return values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
 }
 
-function parseSince(value) {
+export function parseSince(value) {
   const match = /^(\d+)([dhm])$/i.exec(value ?? '');
   if (!match) throw new Error(`invalid --since value: ${value}`);
   const unit = { m: 60_000, h: 3_600_000, d: 86_400_000 }[match[2].toLowerCase()];
