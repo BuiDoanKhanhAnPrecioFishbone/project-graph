@@ -8,18 +8,18 @@ import { fileURLToPath } from 'node:url';
 import { readJsonIfPresent } from './config.mjs';
 import { appendHubLog, parseSince, projectIdFor } from './hub.mjs';
 import { warningRecord, warningRecords } from './warnings.mjs';
+import { gitMaxBuffer } from './git-diff.mjs';
 
 // `pg audit`: how far the twins of a ref have drifted over a window. The delta is checked on a clean checkout of
 // the ref, so the working tree of the audited repository is never read or changed.
 
 const PRODUCT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OUT_OF_SYNC = /^twin (\S+): (\d+)\/(\d+) changed \(unchanged: (.+)\)$/;
-const MAX_BUFFER = 50 * 1024 * 1024;
 
 export class AuditError extends Error {}
 
 function git(cwd, args) {
-  return spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_BUFFER });
+  return spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: gitMaxBuffer() });
 }
 
 function gitText(cwd, args) {
@@ -98,11 +98,14 @@ export function withCheckout(root, commit, callback) {
 // `pg check` on the checkout with the window's base. Exit 0, 1 and 3 are results; anything else is a tool error.
 function checkCheckout(checkout, base) {
   const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'check', '--root', checkout, '--base', base, '--json'], {
-    cwd: PRODUCT_ROOT, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_BUFFER,
+    cwd: PRODUCT_ROOT, encoding: 'utf8', windowsHide: true, maxBuffer: gitMaxBuffer(),
     env: { ...process.env, PG_HUB_RECORD: '0' },
   });
   let parsed = null;
   try { parsed = JSON.parse(result.stdout); } catch { parsed = null; }
+  if (result.error?.code === 'ENOBUFS') {
+    throw new AuditError(`check's JSON output passed the ${gitMaxBuffer()}-byte limit (PG_GIT_MAX_BUFFER can raise it)`);
+  }
   if (!parsed || ![0, 1, 3].includes(result.status)) {
     const reason = parsed?.error ?? (result.stderr || result.stdout || '').trim().split(/\r?\n/)[0];
     throw new AuditError(`check failed on the ref's checkout (exit ${result.status}): ${reason}`);

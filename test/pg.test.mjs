@@ -3672,6 +3672,21 @@ test('audit: a missing ref is a tool error (exit 2)', async () => {
   } finally { await repo.cleanup(); }
 });
 
+test('audit: a window whose check output passes the git output limit is a tool error (exit 2) that names the limit', async () => {
+  const big = Array.from({ length: 200 }, (_, index) => `export const value${index} = ${index};`).join('\n') + '\n';
+  const repo = await auditRepo([
+    { daysAgo: 20, subject: 'old', files: AUDIT_TWINS },
+    { daysAgo: 2, subject: 'big', files: { 'src/big.ts': big } },
+  ]);
+  try {
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'audit', '--root', repo.root, '--ref', 'HEAD', '--since', '7d'], {
+      cwd: PRODUCT_ROOT, encoding: 'utf8', windowsHide: true, env: { ...process.env, PG_GIT_MAX_BUFFER: '1000' },
+    });
+    assert.equal(result.status, 2, result.stdout + result.stderr);
+    assert.match(result.stderr, /passed the 1000-byte limit/);
+  } finally { await repo.cleanup(); }
+});
+
 test('audit: the temporary checkout is removed after a tool error', async () => {
   const repo = await auditRepo([{ daysAgo: 2, subject: 'no config', files: { 'a.ts': 'export function alpha() { return 1; }\n' } }], { graphConfig: false });
   const tempDir = await mkdtemp(join(tmpdir(), 'graph-audit-temp-'));
