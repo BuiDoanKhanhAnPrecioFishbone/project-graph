@@ -2447,6 +2447,43 @@ test('probe generators: verify route, duplicate, new-surface and twin probes on 
   } finally { await closeFixture(callers); }
 });
 
+test('probe callers: a target with a non-test caller wins; a test-only target is the named fallback', async () => {
+  const method = (name, member = 'Run') => `public class ${name}\n{\n  public int ${member}()\n  {\n    var one = 1;\n    var two = 2;\n    return one + two;\n  }\n}\n`;
+  const preferred = await graphFixture({
+    fileName: 'AAlpha.cs',
+    source: method('AAlpha'),
+    extraFiles: {
+      'BBeta.cs': method('BBeta', 'Go'),
+      'Caller.cs': 'public class Caller { public int Call(BBeta beta) { return beta.Go(); } }\n',
+      'tests/AlphaTests.cs': 'public class AlphaTests { public int Check(AAlpha alpha) { return alpha.Run(); } }\n',
+    },
+  });
+  try {
+    const result = await suggestProbes({ root: preferred.root });
+    const probe = result.probes.find((candidate) => candidate.name === 'callers');
+    assert.ok(probe, 'the callers probe is generated');
+    assert.equal(probe.target, 'BBeta.cs#BBeta.Go');
+    assert.ok(probe.expect.includes('Caller.cs#Caller.Call'));
+    assert.ok(!probe.expect.some((anchor) => anchor.startsWith('tests/')));
+  } finally { await closeFixture(preferred); }
+
+  const testOnly = await graphFixture({
+    fileName: 'AAlpha.cs',
+    source: method('AAlpha'),
+    extraFiles: {
+      'tests/AlphaTests.cs': 'public class AlphaTests { public int Check(AAlpha alpha) { return alpha.Run(); } }\n',
+    },
+  });
+  try {
+    const result = await suggestProbes({ root: testOnly.root });
+    const probe = result.probes.find((candidate) => candidate.name.startsWith('callers'));
+    assert.ok(probe, 'the callers probe is generated from the test caller');
+    assert.equal(probe.name, 'callers (test caller only)');
+    assert.equal(probe.target, 'AAlpha.cs#AAlpha.Run');
+    assert.ok(probe.expect.includes('tests/AlphaTests.cs#AlphaTests.Check'));
+  } finally { await closeFixture(testOnly); }
+});
+
 test('probe limits ignore hook timeout and mirror twins use the first matching counterpart', async () => {
   assert.equal(checkLimit({ hook: { timeoutSeconds: 90 } }), 20);
   assert.equal(checkLimit({ check: { maxSeconds: 7 }, hook: { timeoutSeconds: 90 } }), 7);
