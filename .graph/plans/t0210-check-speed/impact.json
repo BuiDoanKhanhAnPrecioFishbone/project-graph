@@ -1,0 +1,145 @@
+{
+  "id": "t0210-check-speed",
+  "step": 1,
+  "base": "9585b790a1e79adffda1745650768fdd788016be",
+  "head": "9585b790a1e79adffda1745650768fdd788016be",
+  "planHash": "d9ebaeb441609de79c0fb236a8ee55423246ce66",
+  "anchors": {
+    "add": [
+      "scripts/bench-check.mjs"
+    ],
+    "modify": [
+      "core/check.mjs#runCheck",
+      "core/check.mjs#recordCheck",
+      "core/hub.mjs#appendHubLog"
+    ],
+    "remove": [],
+    "reuse": [
+      "core/check.mjs#runCheck",
+      "core/hub.mjs#appendHubLog",
+      "core/index-cache.mjs#contentHash"
+    ]
+  },
+  "callers": {
+    "core/check.mjs#runCheck": {
+      "count": 6,
+      "prodCount": 6,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "core/capture.mjs#captureStep",
+          "status": "exact",
+          "line": 35,
+          "depth": 1
+        },
+        {
+          "anchor": "core/check.mjs#main",
+          "status": "exact",
+          "line": 339,
+          "depth": 1
+        },
+        {
+          "anchor": "core/view.mjs#runView",
+          "status": "exact",
+          "line": 557,
+          "depth": 1
+        },
+        {
+          "anchor": "bin/pg.mjs#main",
+          "status": "exact",
+          "line": 50,
+          "depth": 2
+        },
+        {
+          "anchor": "core/capture.mjs#captureMain",
+          "status": "exact",
+          "line": 158,
+          "depth": 2
+        }
+      ]
+    },
+    "core/check.mjs#recordCheck": {
+      "count": 4,
+      "prodCount": 4,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "core/check.mjs#runCheck",
+          "status": "exact",
+          "line": 151,
+          "depth": 1
+        },
+        {
+          "anchor": "core/capture.mjs#captureStep",
+          "status": "exact",
+          "line": 35,
+          "depth": 2
+        },
+        {
+          "anchor": "core/check.mjs#main",
+          "status": "exact",
+          "line": 339,
+          "depth": 2
+        },
+        {
+          "anchor": "core/view.mjs#runView",
+          "status": "exact",
+          "line": 557,
+          "depth": 2
+        }
+      ]
+    },
+    "core/hub.mjs#appendHubLog": {
+      "count": 8,
+      "prodCount": 8,
+      "testCount": 0,
+      "anchors": [
+        {
+          "anchor": "core/check.mjs#recordCheck",
+          "status": "exact",
+          "line": 27,
+          "depth": 1
+        },
+        {
+          "anchor": "core/check.mjs#runCheck",
+          "status": "exact",
+          "line": 151,
+          "depth": 2
+        },
+        {
+          "anchor": "bin/pg.mjs#main",
+          "status": "exact",
+          "line": 80,
+          "depth": 1
+        },
+        {
+          "anchor": "core/capture.mjs#captureStep",
+          "status": "exact",
+          "line": 81,
+          "depth": 1
+        },
+        {
+          "anchor": "core/plan-cli.mjs#impact",
+          "status": "exact",
+          "line": 329,
+          "depth": 1
+        }
+      ]
+    }
+  },
+  "twins": [],
+  "flows": [],
+  "flowLines": [],
+  "similar": [],
+  "solutions": [],
+  "warnings": [],
+  "violations": [],
+  "lines": [
+    "plan t0210-check-speed step 1: ",
+    "modify/remove core/check.mjs#runCheck (callers 6: 6 prod, 0 test: core/capture.mjs#captureStep, core/check.mjs#main, core/view.mjs#runView, bin/pg.mjs#main, core/capture.mjs#captureMain)",
+    "modify/remove core/check.mjs#recordCheck (callers 4: 4 prod, 0 test: core/check.mjs#runCheck, core/capture.mjs#captureStep, core/check.mjs#main, core/view.mjs#runView)",
+    "modify/remove core/hub.mjs#appendHubLog (callers 8: 8 prod, 0 test: core/check.mjs#recordCheck, core/check.mjs#runCheck, bin/pg.mjs#main, core/capture.mjs#captureStep, core/plan-cli.mjs#impact)"
+  ],
+  "exitCode": 0,
+  "time": "2026-12-24T16:19:21.216Z"
+}
