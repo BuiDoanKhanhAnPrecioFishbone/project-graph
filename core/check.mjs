@@ -12,10 +12,20 @@ import { comparePlan } from './plan.mjs';
 import { compareTwins } from './twins.mjs';
 import { runPlugins, selectedFlows } from './plugins.mjs';
 import { renderSummary } from './report.mjs';
-import { baseFor, gitRef } from './base.mjs';
+import { baseFor, commitOf, currentBranch, gitRef } from './base.mjs';
 import { appendHubLog, projectIdFor } from './hub.mjs';
+import { warningRecords } from './warnings.mjs';
 
-function recordCheck(root, result, options, started, phases = {}) {
+// Warnings a check saw and the ones distinct suppressed, as hub records. Kept off the result, so the check's
+// own output (--json, exit code) does not change; capture reads it through hubWarningsOf.
+const hubWarnings = new WeakMap();
+
+export function hubWarningsOf(result) {
+  return hubWarnings.get(result) ?? { dismissed: [] };
+}
+
+
+function recordCheck(root, result, options, started, phases = {}, dismissedTexts = []) {
   const counts = {
     violations: result.violations?.length ?? 0,
     warnings: result.warnings?.length ?? 0,
@@ -24,11 +34,20 @@ function recordCheck(root, result, options, started, phases = {}) {
     notPlanned: (result.planActual ?? []).filter((node) => node.status === 'NOT PLANNED').length,
     plannedNotDone: result.planMissing?.length ?? 0,
   };
+  const warned = warningRecords(result.warnings ?? []);
+  const dismissed = warningRecords(dismissedTexts);
+  hubWarnings.set(result, { dismissed: dismissed.warnings });
   const logged = appendHubLog({
     project: projectIdFor(root),
     cmd: 'check',
-    plan: options.planId ?? null,
-    step: options.step ?? null,
+    plan: result.planId ?? options.planId ?? null,
+    step: result.planStep ?? options.step ?? null,
+    branch: currentBranch(root),
+    base: commitOf(root, result.base),
+    warnings: warned.warnings,
+    dismissedIds: dismissed.warnings.map((record) => record.id),
+    dismissedWarnings: dismissed.warnings,
+    ...(warned.truncated || dismissed.truncated ? { warningsTruncated: true } : {}),
     exit: result.exitCode,
     ms: Date.now() - started,
     phases,
@@ -46,6 +65,7 @@ export async function runCheck(options = {}) {
   const started = Date.now();
   const phaseSeconds = { index: 0, engine: 0, plugins: 0 };
   const phases = {};
+  let dismissedTexts = [];
   const finishPhase = (name, phaseStarted) => {
     const ms = Date.now() - phaseStarted;
     phases[name] = ms;
@@ -186,6 +206,7 @@ export async function runCheck(options = {}) {
       typeof adapter.allSymbols === 'function') {
       duplicateItems = findDuplicates(changed, await adapter.allSymbols({ duplicate: true }), config, twins, { reuse });
       dismissed = duplicateItems.dismissed ?? 0;
+      dismissedTexts = (duplicateItems.dismissedPairs ?? []).map((pair) => `dup ${pair.newAnchor} ~ ${pair.existingAnchor}`);
       if (engine === 'local' && adapter.indexStats) indexSummary = adapter.indexStats;
     }
     finishPhase('duplicates', duplicateStarted);
@@ -314,7 +335,7 @@ export async function runCheck(options = {}) {
       }
     }
     finishPhase('report', reportStarted);
-    return recordCheck(root, result, options, started, phases);
+    return recordCheck(root, result, options, started, phases, dismissedTexts);
   } catch (error) {
     return recordCheck(root, {
       base: options.base ?? 'HEAD',

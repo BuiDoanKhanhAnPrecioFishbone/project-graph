@@ -29,7 +29,8 @@ export function usage() {
     '  pg sample [--root DIR] [--seed N] [--n K] [--via KIND]',
     '  pg callers <anchor> [--depth N] [--root DIR] [--json]',
     '  pg view [--format html|md] [--full] [--plan ID] [--step N] [--base REF] [--root DIR] [--out FILE]',
-    '  pg hub <register|list|forget|prune|promote|solutions|stats> [options]',
+    '  pg hub <register|list|forget|prune|promote|solutions|stats|warnings|mark|report> [options]',
+    '  pg hub mark <id> catch|false [--note "..."] [--project P]   (warning ids come from pg hub warnings)',
     '  pg install',
     '  pg skill install [--target claude|copilot|both]',
   ].join('\n');

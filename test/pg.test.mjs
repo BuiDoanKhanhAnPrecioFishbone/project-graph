@@ -29,6 +29,9 @@ import { jaccard, nameTokens, planAnchors, planHash, planStep, selectedPlanSteps
 import { probeArgv } from '../core/probe.mjs';
 import { actualAnchorList, prediction, syntheticDiff } from '../core/plan-cli.mjs';
 import { captureMain, captureStep } from '../core/capture.mjs';
+import {
+  markIndex, renderReport, warningOutcomes, warningRecord, warningRecords, WARNING_LIST_CAP,
+} from '../core/warnings.mjs';
 import { planMain } from '../core/plan-cli.mjs';
 import { baseFor } from '../core/base.mjs';
 import { buildBlocks, buildReviewItems, parseArgs as parseViewArgs, parseViewPatch, placedLineCount, renderViewHtml, renderViewMarkdown } from '../core/view.mjs';
@@ -56,6 +59,7 @@ import {
   readHubSolutions,
   registerProject,
   stats as hubStats,
+  visibleLines,
 } from '../core/hub.mjs';
 
 const PRODUCT_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -3883,6 +3887,217 @@ test('hub stats: empty logs have no clean-step denominator', async () => {
     assert.equal(result.cleanSteps, null);
     assert.equal(result.totalSteps, null);
   });
+});
+
+async function quietly(callback) {
+  const write = { out: process.stdout.write, err: process.stderr.write };
+  let captured = "";
+  process.stdout.write = (chunk) => { captured += chunk; return true; };
+  process.stderr.write = (chunk) => { captured += chunk; return true; };
+  try {
+    return { value: await callback(), text: captured };
+  } finally {
+    process.stdout.write = write.out;
+    process.stderr.write = write.err;
+  }
+}
+
+test('warnings: an id keeps its value when scores change, and anchor order does not matter', () => {
+  const first = warningRecord('dup a.ts#f ~ b.ts#g (body 0.80, name)');
+  assert.equal(first.id, warningRecord('dup a.ts#f ~ b.ts#g (body 0.91, name)').id);
+  assert.equal(first.id, warningRecord('dup b.ts#g ~ a.ts#f (body 0.80, name)').id);
+  assert.notEqual(first.id, warningRecord('dup a.ts#f ~ c.ts#h (body 0.80, name)').id);
+  assert.match(first.id, /^[0-9a-f]{8}$/);
+  assert.equal(first.kind, 'dup');
+  assert.deepEqual(first.anchors, ['a.ts#f', 'b.ts#g']);
+  assert.equal(warningRecord('twin g: 1/2 changed (unchanged: a.ts#x)').kind, 'twin');
+  assert.deepEqual(warningRecord('caller not reviewed: src/a.ts#foo is called by 3 unchanged surface nodes').anchors, ['src/a.ts#foo']);
+});
+
+test('warnings: one list keeps at most 200 distinct warnings and says when it cut', () => {
+  const texts = Array.from({ length: WARNING_LIST_CAP + 5 }, (_, index) => `dup a.ts#f${index} ~ b.ts#g${index} (body 0.80)`);
+  const capped = warningRecords(texts);
+  assert.equal(capped.warnings.length, WARNING_LIST_CAP);
+  assert.equal(capped.truncated, true);
+  assert.equal(warningRecords(texts.slice(0, 3)).truncated, false);
+  assert.equal(warningRecords(['dup a.ts#f ~ b.ts#g (body 0.80)', 'dup a.ts#f ~ b.ts#g (body 0.90)']).warnings.length, 1);
+});
+
+test('warnings: outcomes per scope from hand-written lines (resolved, back after resolved, dismissed, left, open)', () => {
+  const now = Date.parse('2026-12-25T12:00:00.000Z');
+  const A = warningRecord('twin g: 1/2 changed (unchanged: a.ts#a)');
+  const B = warningRecord('caller not reviewed: b.ts#b is called by 2 unchanged surface nodes');
+  const C = warningRecord('dup c.ts#c ~ d.ts#d (body 0.80)');
+  const D = warningRecord('dup e.ts#e ~ f.ts#f (body 0.80)');
+  const E = warningRecord('caller not reviewed: g.ts#g is called by 1 unchanged surface nodes');
+  const G = warningRecord('caller not reviewed: j.ts#j is called by 1 unchanged surface nodes');
+  const H = warningRecord('dup h.ts#h ~ i.ts#i (body 0.80)');
+  const lines = [
+    // plan pl step 1 in p: A resolves at 10:05 and comes back at 10:10 (still open); C resolves; D is dismissed
+    { at: '2026-12-25T10:00:00.000Z', cmd: 'check', project: 'p', plan: 'pl', step: 1, warnings: [A, C], dismissedIds: [] },
+    { at: '2026-12-25T10:05:00.000Z', cmd: 'check', project: 'p', plan: 'pl', step: 1, warnings: [C], dismissedIds: [] },
+    { at: '2026-12-25T10:10:00.000Z', cmd: 'check', project: 'p', plan: 'pl', step: 1, warnings: [A], dismissedIds: [D.id], dismissedWarnings: [D] },
+    // branch scope feat/b1 in p at 09:00: a check in another scope comes later, so it is closed and E is left
+    { at: '2026-12-25T09:00:00.000Z', cmd: 'check', project: 'p', branch: 'feat/b1', base: 'base1', warnings: [E] },
+    // plan pl step 2 in p: a capture for the step closes it, so G is left
+    { at: '2026-12-25T10:00:00.000Z', cmd: 'check', project: 'p', plan: 'pl', step: 2, warnings: [G] },
+    { at: '2026-12-25T10:01:00.000Z', cmd: 'capture', project: 'p', plan: 'pl', step: 2, warnings: [G], dismissedIds: [] },
+    // plan pl step 3 in p: a forced capture overrides H, so H is dismissed
+    { at: '2026-12-25T10:00:00.000Z', cmd: 'check', project: 'p', plan: 'pl', step: 3, warnings: [H] },
+    { at: '2026-12-25T10:01:00.000Z', cmd: 'capture', project: 'p', plan: 'pl', step: 3, warnings: [H], dismissedIds: [H.id], dismissedWarnings: [H] },
+    // branch scope in q, last check 48 h ago: closed by the 24 h rule, so B is left
+    { at: '2026-12-23T12:00:00.000Z', cmd: 'check', project: 'q', branch: 'main', base: 'base2', warnings: [B] },
+    // a line from before warning ids existed: it has no outcome
+    { at: '2026-12-25T11:00:00.000Z', cmd: 'check', project: 'z', plan: 'old', step: 1, counts: { surface: 1 } },
+  ];
+  const rows = warningOutcomes(lines, { now });
+  const outcome = (id, project, plan, step) => rows.filter((row) =>
+    row.id === id && row.project === project && (plan === undefined || (row.plan === plan && row.step === step)));
+  assert.deepEqual(outcome(A.id, 'p', 'pl', 1).map((row) => row.outcome), ['open']);
+  assert.deepEqual(outcome(C.id, 'p', 'pl', 1).map((row) => row.outcome), ['resolved']);
+  assert.deepEqual(outcome(D.id, 'p', 'pl', 1).map((row) => row.outcome), ['dismissed']);
+  assert.deepEqual(outcome(E.id, 'p').map((row) => row.outcome), ['left']);
+  assert.deepEqual(outcome(G.id, 'p', 'pl', 2).map((row) => row.outcome), ['left']);
+  assert.deepEqual(outcome(H.id, 'p', 'pl', 3).map((row) => row.outcome), ['dismissed']);
+  assert.deepEqual(outcome(B.id, 'q').map((row) => row.outcome), ['left']);
+  assert.equal(rows.filter((row) => row.project === 'z').length, 0);
+  assert.equal(outcome(A.id, 'p', 'pl', 1)[0].first, '2026-12-25T10:00:00.000Z');
+  assert.equal(outcome(A.id, 'p', 'pl', 1)[0].last, '2026-12-25T10:10:00.000Z');
+});
+
+test('warnings: a warning that is still there in an active scope is open, not resolved', () => {
+  const now = Date.parse('2026-12-25T12:00:00.000Z');
+  const A = warningRecord('dup a.ts#a ~ b.ts#b (body 0.80)');
+  const rows = warningOutcomes([
+    { at: '2026-12-25T11:00:00.000Z', cmd: 'check', project: 'p', branch: 'main', base: 'x', warnings: [A] },
+  ], { now });
+  assert.deepEqual(rows.map((row) => row.outcome), ['open']);
+});
+
+test('hub: a check line carries branch, base commit, root and warning records; a dismissed duplicate is named', async () => {
+  await withHub(async (home) => {
+    const body = (name) => [
+      `export function ${name}(input) {`,
+      '  const first = input;',
+      '  const second = first;',
+      '  const third = second;',
+      '  return third;',
+      '}',
+      '',
+    ].join('\n');
+    const f = await graphFixture({
+      extraFiles: { 'old.ts': body('oldThing') },
+      twins: {
+        groups: [{ id: 'g', policy: 'keep-in-sync', members: ['new.ts#newThing', 'old.ts#oldThing'] }],
+        distinct: [['new.ts#newThing', 'old.ts#oldThing']],
+      },
+    });
+    try {
+      await writeFile(join(f.root, 'new.ts'), body('newThing'));
+      const check = await runCheck({ root: f.root, base: 'HEAD', noIndex: true });
+      assert.equal(check.dismissed, 1);
+      const line = (await readFile(join(home, 'log.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
+        .find((entry) => entry.cmd === 'check');
+      assert.equal(line.root, resolve(f.root));
+      assert.match(line.base, /^[0-9a-f]{40}$/);
+      assert.ok(line.branch === null || typeof line.branch === 'string');
+      assert.deepEqual(line.warnings.map((record) => [record.kind, record.anchors]), [['twin', ['old.ts#oldThing']]]);
+      assert.deepEqual(line.dismissedIds, [warningRecord('dup new.ts#newThing ~ old.ts#oldThing').id]);
+      assert.equal(line.dismissedWarnings[0].kind, 'dup');
+      assert.deepEqual(line.dismissedWarnings[0].anchors, ['new.ts#newThing', 'old.ts#oldThing']);
+      assert.equal(check.exitCode, 1);
+    } finally {
+      await closeFixture(f);
+    }
+  });
+});
+
+test('hub mark: an unknown id exits 2; a later mark replaces the earlier; warnings lists the mark', async () => {
+  await withHub(async (home) => {
+    const at = new Date(Date.now() - 3_600_000).toISOString();
+    const warning = warningRecord('dup a.ts#f ~ b.ts#g (body 0.80)');
+    await writeFile(join(home, 'log.jsonl'), `${JSON.stringify({
+      at, project: 'p', cmd: 'check', exit: 1, counts: { warnings: 1 }, warnings: [warning], dismissedIds: [], dismissedWarnings: [],
+    })}\n`);
+    const missing = await quietly(() => hubMain(['mark', 'ffffffff', 'catch']));
+    assert.equal(missing.value, 2);
+    assert.match(missing.text, /not in the log/);
+    const wrongVerdict = await quietly(() => hubMain(['mark', warning.id, 'maybe']));
+    assert.equal(wrongVerdict.value, 2);
+    const first = await quietly(() => hubMain(['mark', warning.id, 'catch', '--note', 'real dup']));
+    assert.equal(first.value, 0);
+    const listed = await quietly(() => hubMain(['warnings', '--since', '30d']));
+    assert.match(listed.text, new RegExp(`${warning.id} · p · dup · open · mark catch · first ${at} · last ${at} · a\\.ts#f`));
+    await quietly(() => hubMain(['mark', warning.id, 'false', '--note', 'changed my mind']));
+    const marks = markIndex((await readFile(join(home, 'log.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse));
+    assert.equal(marks.get(warning.id).verdict, 'false');
+    assert.equal(marks.get(warning.id).note, 'changed my mind');
+    assert.equal(marks.get(warning.id).project, 'p');
+    const relisted = await quietly(() => hubMain(['warnings', '--since', '30d', '--outcome', 'open']));
+    assert.match(relisted.text, /mark false/);
+  });
+});
+
+test('hub: lines from a registered root count under its registered name', async () => {
+  await withHub(async (home) => {
+    registerProject({ root: PRODUCT_ROOT, id: 'registered-name' });
+    const at = '2026-12-25T10:00:00.000Z';
+    await writeFile(join(home, 'log.jsonl'), [
+      { at, project: 'old-spelling', root: PRODUCT_ROOT, cmd: 'check', exit: 0, ms: 10, counts: { surface: 1 } },
+      { at, project: 'registered-name', root: PRODUCT_ROOT, cmd: 'check', exit: 0, ms: 20, counts: { surface: 1 } },
+      { at, project: 'old-name', cmd: 'check', exit: 0, ms: 30, counts: { surface: 1 } },
+    ].map((line) => JSON.stringify(line)).join('\n') + '\n');
+    const result = hubStats({ home, since: '30d', now: Date.parse(at) + 1000 });
+    assert.deepEqual(Object.fromEntries(result.projectCounts), { 'old-name': 1, 'registered-name': 2 });
+  });
+});
+
+test('hub: visible lines leave out temporary and missing roots, and say how many', async () => {
+  await withHub(async (home) => {
+    const temporary = await mkdtemp(join(tmpdir(), 'graph-hub-visible-'));
+    const missing = join(tmpdir(), `graph-hub-visible-missing-${Date.now()}`);
+    try {
+      const at = '2026-12-25T10:00:00.000Z';
+      await writeFile(join(home, 'log.jsonl'), [
+        { at, project: 'real', root: PRODUCT_ROOT, cmd: 'check', exit: 0, ms: 10, counts: { surface: 1 } },
+        { at, project: 'temp', root: temporary, cmd: 'check', exit: 0, ms: 10, counts: { surface: 1 } },
+        { at, project: 'gone', root: missing, cmd: 'check', exit: 0, ms: 10, counts: { surface: 1 } },
+      ].map((line) => JSON.stringify(line)).join('\n') + '\n');
+      const visible = visibleLines(home, { visibleOnly: true });
+      assert.deepEqual(visible.lines.map((entry) => entry.project), ['real']);
+      assert.deepEqual(visible.omitted, { lines: 2, roots: 2 });
+      assert.equal(hubStats({ home, since: '30d', now: Date.parse(at) + 1000, visibleOnly: true }).checkCount, 1);
+      assert.equal(hubStats({ home, since: '30d', now: Date.parse(at) + 1000 }).checkCount, 3);
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
+  });
+});
+
+test('hub report: markdown per project and in total; n/a when nothing is closed; no raw JSON', () => {
+  const now = Date.parse('2026-12-25T12:00:00.000Z');
+  const warning = warningRecord('dup a.ts#f ~ b.ts#g (body 0.80)');
+  const period = [
+    { at: '2026-12-25T10:00:00.000Z', cmd: 'check', project: 'p', plan: 'pl', step: 1, exit: 1, ms: 100, counts: { surface: 2, notPlanned: 0, plannedNotDone: 0 }, warnings: [warning], dismissedIds: [] },
+    { at: '2026-12-25T10:20:00.000Z', cmd: 'probe', project: 'p', exit: 0, ms: 5, counts: { pass: 1, fail: 0 } },
+  ];
+  const text = renderReport({ period, previous: [], marks: new Map(), now, span: 7 * 86_400_000, since: '7d' });
+  assert.match(text, /^# Project graph report, last 7d/);
+  assert.match(text, /## Total/);
+  assert.match(text, /## By project/);
+  assert.match(text, /\| p \| 1 \| 100 \| 1 \| 0 \| 0 \| 0 \| 1 \| 1\/1 \| 0 \| 0 \|/);
+  assert.match(text, /\| Warnings seen \(scope, id\) \| 1 \|/);
+  assert.match(text, /\| Not acted on, of closed \(dismissed \+ left\) \| n\/a \|/);
+  assert.match(text, /\| Clean plan steps \(last check\) \| 1\/1 \(100%\) \|/);
+  assert.doesNotMatch(text, /Previous period/);
+  assert.doesNotMatch(text, /[{}]/);
+  const withPrevious = renderReport({
+    period, previous: [{ at: '2026-12-18T10:00:00.000Z', cmd: 'check', project: 'p', exit: 0, ms: 50, counts: { surface: 1 } }],
+    marks: new Map(), now, span: 7 * 86_400_000, since: '7d',
+  });
+  assert.match(withPrevious, /\| Measure \| This period \| Previous period \|/);
+  assert.match(withPrevious, /\| Median check time \| 100 ms \| 50 ms \|/);
+  assert.match(withPrevious, /\| p \| 1 \(was 1\) \| 100 \(was 50\) \|/);
 });
 
 test('view: a route item shows its handler code; the handler is not listed twice', () => {

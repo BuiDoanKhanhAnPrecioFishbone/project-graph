@@ -32,6 +32,10 @@ The user-level knowledge hub is stored at `PG_HOME` (or `~/.project-graph/`). `p
 registers the project in the hub. Hub writes are ancillary: if the hub is unavailable, the graph command keeps its
 original exit code and prints one warning.
 
+`pg hub warnings` lists each warning a check logged with its id, kind, outcome (resolved, dismissed, left, open) and
+first anchor; `pg hub mark <id> catch|false` records whether a warning found a real defect or was a false alarm. Agents do
+not mark: a person marks catches and false alarms.
+
 After changing an indexer or plugin, diff its symbols against the previous version and read what was lost.
 A probe needs a fail proof; never loosen a probe limit to make it pass.
 Solution recall matches whole tokens.

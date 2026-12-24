@@ -2,12 +2,13 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
-import { runCheck } from './check.mjs';
+import { hubWarningsOf, runCheck } from './check.mjs';
 import { createLocalEngine } from './engine-local.mjs';
 import { readGraphConfig } from './config.mjs';
 import { actualAnchorList, git, prediction } from './plan-cli.mjs';
 import { anchorMatches, planAnchors, planHash, readPlan, planStep } from './plan.mjs';
 import { appendHubLog, projectIdFor } from './hub.mjs';
+import { warningRecords } from './warnings.mjs';
 
 function writeJson(path, value) {
   mkdirSync(dirname(path), { recursive: true });
@@ -78,11 +79,19 @@ export async function captureStep(root, id, stepNumber, base, forceReason, solut
     solution.evidence = [...new Set([...(solution.evidence ?? []), relative(root, stepPath).replaceAll('\\', '/')])];
     writeJson(solutionPath, solution);
   }
+  // A forced capture overrides every warning it saw; distinct-suppressed ones stay dismissed.
+  const seen = warningRecords(result.warnings ?? []);
+  const suppressed = [...hubWarningsOf(result).dismissed, ...(forceReason ? seen.warnings : [])];
+  const dismissedWarnings = [...new Map(suppressed.map((record) => [record.id, record])).values()];
   const logResult = appendHubLog({
     project: projectIdFor(root),
     cmd: 'capture',
     plan: id,
     step: step.n,
+    warnings: seen.warnings,
+    dismissedIds: dismissedWarnings.map((record) => record.id),
+    dismissedWarnings,
+    ...(seen.truncated ? { warningsTruncated: true } : {}),
     exit: result.exitCode,
     ms: Math.round((result.durationSeconds ?? 0) * 1000),
     counts: {

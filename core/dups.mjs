@@ -185,6 +185,7 @@ export function findDuplicates(changed, all, config = {}, twins = { groups: [], 
   const excluded = [...(config.exclude ?? []), ...(dup.exclude ?? [])];
   const candidates = [];
   let dismissed = 0;
+  const dismissedPairs = [];
   const existing = all.filter((symbol) => eligible(symbol, config, excluded)).map(entryOf);
   const currents = changed.filter((symbol) =>
     (symbol.change == null || symbol.change === 'added') && eligible(symbol, config, excluded)).map(entryOf);
@@ -192,6 +193,7 @@ export function findDuplicates(changed, all, config = {}, twins = { groups: [], 
     const currentAnchor = current.anchor;
     if (isDistinct(current.symbol, other.symbol, twins)) {
       dismissed++;
+      dismissedPairs.push({ newAnchor: currentAnchor, existingAnchor: other.anchor });
       continue;
     }
     const group = twinGroup(other.anchor, twins);
@@ -224,6 +226,7 @@ export function findDuplicates(changed, all, config = {}, twins = { groups: [], 
   }
   const result = [...byNew.values()].flatMap((items) => items.sort((a, b) => b.body - a.body).slice(0, 3));
   result.dismissed = dismissed;
+  result.dismissedPairs = dismissedPairs;
   return result;
 }
 

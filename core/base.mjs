@@ -35,3 +35,15 @@ export function baseFor(root, { base = null, planId = null, active = undefined }
 export function gitRef(root, ref) {
   return git(root, ['rev-parse', ref]);
 }
+
+// The checked-out branch name, or null when HEAD is detached or git is unavailable.
+export function currentBranch(root) {
+  const name = git(root, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  return name && name !== 'HEAD' ? name : null;
+}
+
+// The full commit id for a ref or a base value; the value itself when it does not resolve.
+export function commitOf(root, base) {
+  if (/^[0-9a-f]{40}$/.test(String(base ?? ''))) return base;
+  return gitRef(root, base) ?? base ?? null;
+}

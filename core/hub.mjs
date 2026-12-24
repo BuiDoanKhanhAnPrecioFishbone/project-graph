@@ -14,6 +14,9 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { createHash } from 'node:crypto';
 import { detectStacks } from './init.mjs';
 import { hubPresetPath } from './presets.mjs';
+import {
+  formatWarningRow, markIndex, OUTCOMES, projectsOfId, renderReport, warningRows,
+} from './warnings.mjs';
 
 export const DEFAULT_LOG_ROTATE_BYTES = 5 * 1024 * 1024;
 const STACK_REFRESH_MS = 86_400_000;
@@ -152,6 +155,7 @@ export function appendHubLog(entry, {
     if ((entry.cmd === 'check' || entry.cmd === 'probe') && root) touchProject(home, root, project, stacks);
     appendFileSync(logPath(home), `${JSON.stringify({
       at: new Date().toISOString(),
+      ...(root ? { root: resolve(root) } : {}),
       ...entry,
       ...(project ? { project } : {}),
     })}\n`);
@@ -358,9 +362,33 @@ function readHubLogs(home) {
   });
 }
 
-export function stats({ project = null, since = '30d', home = hubRoot(), now = Date.now() } = {}) {
+// Log lines with the current project name. With visibleOnly, lines whose root `pg hub prune` would remove
+// (missing, or under the OS temp folder) are left out and counted in `omitted`.
+export function visibleLines(home, { visibleOnly = false } = {}) {
+  const projects = readProjects(home);
+  const byRoot = new Map(projects.map((project) => [resolve(project.root), project]));
+  const byId = new Map(projects.map((project) => [project.id, project]));
+  const lines = [];
+  const omittedRoots = new Set();
+  let omittedLines = 0;
+  for (const entry of readHubLogs(home)) {
+    const registered = entry.root ? byRoot.get(resolve(entry.root)) : byId.get(entry.project);
+    const root = entry.root ?? registered?.root ?? null;
+    if (visibleOnly && root && (!existsSync(root) || isUnder(root, tmpdir()))) {
+      omittedLines++;
+      omittedRoots.add(resolve(root));
+      continue;
+    }
+    lines.push(registered && registered.id !== entry.project ? { ...entry, project: registered.id } : entry);
+  }
+  return { lines, omitted: { lines: omittedLines, roots: omittedRoots.size } };
+}
+
+export function stats({
+  project = null, since = '30d', home = hubRoot(), now = Date.now(), visibleOnly = false,
+} = {}) {
   const cutoff = now - parseSince(since);
-  const logs = readHubLogs(home).filter((entry) =>
+  const logs = visibleLines(home, { visibleOnly }).lines.filter((entry) =>
     (!project || entry.project === project) && Date.parse(entry.at ?? '') >= cutoff);
   const checks = logs.filter((entry) => entry.cmd === 'check');
   const changedChecks = checks.filter((entry) => Number(entry.counts?.surface ?? 0) > 0);
@@ -441,12 +469,96 @@ export function hubMain(argv = process.argv.slice(2)) {
     return 0;
   }
   if (action === 'stats') {
-    const result = stats({ project: option('--project'), since: option('--since', '30d') });
+    const result = stats({ project: option('--project'), since: option('--since', '30d'), visibleOnly: true });
     process.stdout.write(`check time with a change: median ${formatStat(result.medianMs, ' ms')} · p90 ${formatStat(result.p90Ms, ' ms')}\n`);
     process.stdout.write(`warnings dismissed: ${result.dismissalRate == null ? 'n/a' : `${result.dismissedTotal}/${result.warningsTotal + result.dismissedTotal}`}\n`);
     process.stdout.write(`steps clean: ${result.cleanSteps == null ? 'n/a' : `${result.cleanSteps}/${result.totalSteps}`}\n`);
     process.stdout.write(`check count: ${result.checkCount ? [...result.projectCounts].map(([id, count]) => `${id}=${count}`).join(', ') : 'n/a'}\n`);
     return 0;
   }
+  if (action === 'mark') return markCommand(args, option);
+  if (action === 'warnings') return warningsCommand(option);
+  if (action === 'report') return reportCommand(option);
   throw new Error(`unknown hub command: ${action ?? '<none>'}`);
+}
+
+function inPeriod(entry, from, to) {
+  const time = Date.parse(entry.at ?? '');
+  return Number.isFinite(time) && time >= from && time < to;
+}
+
+function markCommand(args, option) {
+  const [id, verdict] = args;
+  if (!id || !['catch', 'false'].includes(verdict)) {
+    process.stderr.write('usage: pg hub mark <id> catch|false [--note "..."] [--project P]\n');
+    return 2;
+  }
+  const home = hubRoot();
+  const projects = projectsOfId(visibleLines(home).lines, id);
+  if (!projects.size) {
+    process.stderr.write(`mark: id ${id} is not in the log\n`);
+    return 2;
+  }
+  const asked = option('--project');
+  if (asked && !projects.has(asked)) {
+    process.stderr.write(`mark: id ${id} is not in project ${asked}\n`);
+    return 2;
+  }
+  if (!asked && projects.size > 1) {
+    process.stderr.write(`mark: id ${id} is in ${projects.size} projects; pass --project\n`);
+    return 2;
+  }
+  const project = asked ?? [...projects][0];
+  const logged = appendHubLog({ cmd: 'mark', id, verdict, note: option('--note') ?? '', project }, { home });
+  if (!logged.ok) {
+    process.stderr.write(`${logged.warning}\n`);
+    return 1;
+  }
+  process.stdout.write(`marked ${id} ${verdict} (${project})\n`);
+  return 0;
+}
+
+function warningsCommand(option) {
+  const outcome = option('--outcome');
+  if (outcome && !OUTCOMES.includes(outcome)) {
+    process.stderr.write(`warnings: --outcome must be one of ${OUTCOMES.join('|')}\n`);
+    return 2;
+  }
+  const home = hubRoot();
+  const now = Date.now();
+  const from = now - parseSince(option('--since', '7d'));
+  const { lines } = visibleLines(home, { visibleOnly: true });
+  const rows = warningRows(lines.filter((entry) => inPeriod(entry, from, now + 1)), {
+    now,
+    project: option('--project'),
+    outcome,
+    marks: markIndex(readHubLogs(home)),
+  });
+  process.stdout.write(rows.length ? rows.map((row) => `${formatWarningRow(row)}\n`).join('') : 'no warnings in this window\n');
+  return 0;
+}
+
+function reportCommand(option) {
+  const home = hubRoot();
+  const now = Date.now();
+  const span = parseSince(option('--since', '7d'));
+  const { lines, omitted } = visibleLines(home, { visibleOnly: true });
+  const text = renderReport({
+    period: lines.filter((entry) => inPeriod(entry, now - span, now + 1)),
+    previous: lines.filter((entry) => inPeriod(entry, now - 2 * span, now - span)),
+    marks: markIndex(readHubLogs(home)),
+    now,
+    previousNow: now - span,
+    span,
+    since: option('--since', '7d'),
+    omitted,
+  });
+  const out = option('--out');
+  if (out) {
+    writeFileSync(resolve(out), text);
+    process.stdout.write(`report written: ${resolve(out)}\n`);
+  } else {
+    process.stdout.write(text);
+  }
+  return 0;
 }
