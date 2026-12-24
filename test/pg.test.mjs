@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, symlinkSync } from 'node:fs';
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { cp, mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,7 @@ import { spawnSync as rawSpawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
+import { CACHE_SCHEMA, cachePath, contentHash, indexFiles } from '../core/index-cache.mjs';
 import { collectDiff, parseUnifiedDiff } from '../core/git-diff.mjs';
 import { classifySymbols, surfaceNode } from '../core/delta.mjs';
 import { comparePlan } from '../core/plan.mjs';
@@ -4421,4 +4422,47 @@ test('phase 4 gate: view warning order puts code before test items in markdown a
 test('phase 4 gate: printed lines placed uses linePlaced, not only the orphan fallback', () => {
   const md = renderViewMarkdown(markdownData({ linePlaced: 3, lineTotal: 5, lineOrphan: 5 }));
   assert.match(md, /lines placed 3\/5/);
+});
+
+const cacheTestPlugin = {
+  id: 'fake-lines',
+  version: '1',
+  extensions: ['.txt'],
+  symbols: (rel, raw) => [{ name: raw.trim(), kind: 'Function', filePath: rel, startLine: 1, endLine: 1, lines: 1 }],
+};
+
+test('index cache: a file changed since the last index is parsed again in the same process', () => {
+  const root = mkdtempSync(join(tmpdir(), 'index-cache-changed-'));
+  try {
+    const run = () => indexFiles({
+      root, files: ['a.txt'], plugins: [cacheTestPlugin], read: (rel) => readFileSync(join(root, rel), 'utf8'), mode: 'all',
+    });
+    writeFileSync(join(root, 'a.txt'), 'one\n');
+    assert.equal(run().facts.get('a.txt').symbols[0].name, 'one');
+    writeFileSync(join(root, 'a.txt'), 'two\n');
+    const second = run();
+    assert.equal(second.facts.get('a.txt').symbols[0].name, 'two');
+    assert.equal(second.stats.parsed, 1);
+    const onDisk = JSON.parse(readFileSync(cachePath(root), 'utf8'));
+    assert.equal(onDisk.files['a.txt'].hash, contentHash('two\n'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('index cache: a cache file rewritten by another process is read again', () => {
+  const root = mkdtempSync(join(tmpdir(), 'index-cache-other-'));
+  try {
+    const read = (rel) => readFileSync(join(root, rel), 'utf8');
+    writeFileSync(join(root, 'a.txt'), 'one\n');
+    writeFileSync(join(root, 'b.txt'), 'two\n');
+    indexFiles({ root, files: ['a.txt', 'b.txt'], plugins: [cacheTestPlugin], read, mode: 'all' });
+    const otherProcess = { schema: CACHE_SCHEMA, plugins: { 'fake-lines': '1' }, tokens: [], files: {} };
+    writeFileSync(cachePath(root), JSON.stringify(otherProcess));
+    const result = indexFiles({ root, files: ['a.txt'], plugins: [cacheTestPlugin], read, mode: 'all' });
+    assert.equal(result.stats.parsed, 1);
+    assert.equal(result.facts.get('a.txt').symbols[0].name, 'one');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

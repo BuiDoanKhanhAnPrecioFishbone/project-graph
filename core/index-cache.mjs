@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizeNewlines } from './lex.mjs';
 
@@ -58,11 +58,34 @@ function compactFacts(facts, tokenId) {
   };
 }
 
+// Parsed cache files, kept for the life of the process and reused while the file's size and mtime are unchanged. A
+// check calls the index many times (the twin, duplicate and graph phases each read it); each call used to parse and
+// rewrite the whole cache.
+const parsedCache = new Map();
+
+function fileStamp(path) {
+  try {
+    const stat = statSync(path);
+    return `${stat.size}:${stat.mtimeMs}`;
+  } catch {
+    return null;
+  }
+}
+
+function loadCacheFile(path) {
+  const stamp = fileStamp(path);
+  const known = parsedCache.get(path);
+  if (stamp !== null && known?.stamp === stamp) return known.value;
+  const value = JSON.parse(readFileSync(path, 'utf8'));
+  if (stamp !== null) parsedCache.set(path, { stamp, value });
+  return value;
+}
+
 export function readIndexCache(root, plugins) {
   const path = cachePath(root);
   if (!existsSync(path)) return emptyCache(plugins);
   try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8'));
+    const parsed = loadCacheFile(path);
     const expected = Object.fromEntries(plugins.map((plugin) => [plugin.id, plugin.version ?? '1']));
     if (parsed.schema !== CACHE_SCHEMA || JSON.stringify(parsed.plugins ?? {}) !== JSON.stringify(expected) ||
       !parsed.files || typeof parsed.files !== 'object') return emptyCache(plugins);
@@ -78,6 +101,8 @@ export function writeIndexCache(root, cache) {
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify(cache, null, 2)}\n`);
   renameSync(temp, path);
+  const stamp = fileStamp(path);
+  if (stamp !== null) parsedCache.set(path, { stamp, value: cache });
 }
 
 export function indexFiles({ root, files, plugins, read, sanitizeFn, mode = 'all' }) {
@@ -114,7 +139,10 @@ export function indexFiles({ root, files, plugins, read, sanitizeFn, mode = 'all
     facts.set(rel, parsedFacts);
     parsed++;
   }
-  writeIndexCache(root, next);
+  // Nothing changed when every file came from the cache and the cache lists the same files: skip the rewrite.
+  const unchanged = parsed === 0 && Object.keys(cache.files).length > 0 &&
+    Object.keys(next.files).length === Object.keys(cache.files).length && (cache.tokens ?? []).length === 0;
+  if (!unchanged) writeIndexCache(root, next);
   return { facts, stats: { files: files.length, parsed, cached } };
 }
 
