@@ -15,6 +15,7 @@ Every phase ends at a gate. The next phase starts only when the gate is met. The
 | 4. View (done, gate revised) | `pg view`: one step's delta as a static page (people) and as Markdown (agents): plan against actual, warnings, callers, look-alikes, changed code | Planned gate: reviewing a step in the UI is faster than reading its diff. Measured with agents: same accuracy and time as the diff, 15% cheaper (see below) |
 | 5. Second project (done) | A different stack: new language plugin, presets, solution recall from the pilot | Set-up in under a day; at least one solution reused |
 | 6. Knowledge hub (done) | User-level `~/.project-graph/` (project list, solution library, check log), probe and preset libraries, packaging | A third project set up in under an hour |
+| 7. Real use (now) | The loop in daily work on the three projects for 2 to 3 weeks: checks under 20 s, warning outcomes and real catches recorded, a weekly report from the hub | The measures below hold for the period, and at least 3 real catches on 2 projects |
 
 ## Where things live
 
@@ -53,6 +54,32 @@ If these do not improve after the second project, stop and review the design bef
 
 In phase 3, `promote` moves to phase 5 because the roadmap promotes only what a second project needs. Solution records
 live in `.graph/solutions/<id>.json` and contain a candidate status, resolving anchors, and capture evidence.
+
+## Phase 7: real use
+
+The gates so far proved that `pg` is fast to set up and right on seeded changes. None proved that it helps in daily
+work, which is the reason it exists. Phase 7 answers that before anything else is built.
+
+**Before the period starts:**
+- the check with a change is under 20 s on the pilot (it is about 28 s on a large branch);
+- each warning gets an outcome from the log: acted on (its code changed before the step ended), dismissed, or left;
+- `pg hub mark` records a real catch or a false alarm by hand, with one line of why;
+- `pg hub report` writes the weekly measures as Markdown;
+- `pg audit` replays the commits that reached main in a period and lists twins that went out of sync;
+- `pg probe` uses the working `.graph/`, and stats skip temp and missing projects.
+
+**During the period:** hooks and plans on in normal work on all three projects. Each week the lead reads the report,
+marks catches and false alarms, and writes one line on what changed in how the agents worked.
+
+**Gate:**
+- check time with a change: median under 20 s on every project;
+- warnings dismissed or left: under 20%;
+- twins out of sync that reach main: 0;
+- steps with no `NOT PLANNED` and no `PLANNED NOT DONE`: higher in the last week than in the first;
+- at least 3 real catches on 2 projects, where a real catch is a defect that `pg` flagged and a normal review would
+  likely have missed.
+
+If the gate fails, the next phase is a design review, not new features.
 
 ## Phase 4 result
 
