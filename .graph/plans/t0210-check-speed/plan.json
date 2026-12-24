@@ -1,0 +1,55 @@
+{
+  "id": "t0210-check-speed",
+  "base": "origin/main",
+  "steps": [
+    {
+      "n": 1,
+      "title": "Add check phase timing and benchmark harness",
+      "delta": {
+        "add": [
+          "scripts/bench-check.mjs"
+        ],
+        "modify": [
+          "core/check.mjs#runCheck",
+          "core/check.mjs#recordCheck"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "core/check.mjs#runCheck",
+        "core/hub.mjs#appendHubLog",
+        "core/index-cache.mjs#contentHash"
+      ]
+    },
+    {
+      "n": 2,
+      "title": "Optimize measured check phases without changing output",
+      "delta": {
+        "add": [],
+        "modify": [
+          "core/check.mjs#runCheck",
+          "core/index-cache.mjs#indexFiles"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "core/index-cache.mjs#cacheSummary",
+        "core/check.mjs#runCheck"
+      ]
+    },
+    {
+      "n": 3,
+      "title": "Add regression coverage for timing and cache behavior",
+      "delta": {
+        "add": [],
+        "modify": [
+          "test/pg.test.mjs"
+        ],
+        "remove": []
+      },
+      "reuse": [
+        "test/pg.test.mjs#test"
+      ]
+    }
+  ]
+}

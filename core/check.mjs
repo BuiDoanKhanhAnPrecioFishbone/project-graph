@@ -15,7 +15,7 @@ import { renderSummary } from './report.mjs';
 import { baseFor, gitRef } from './base.mjs';
 import { appendHubLog, projectIdFor } from './hub.mjs';
 
-function recordCheck(root, result, options, started) {
+function recordCheck(root, result, options, started, phases = {}) {
   const counts = {
     violations: result.violations?.length ?? 0,
     warnings: result.warnings?.length ?? 0,
@@ -31,6 +31,7 @@ function recordCheck(root, result, options, started) {
     step: options.step ?? null,
     exit: result.exitCode,
     ms: Date.now() - started,
+    phases,
     counts,
   }, { root });
   if (!logged.ok) {
@@ -44,6 +45,13 @@ export async function runCheck(options = {}) {
   const root = options.root ?? process.cwd();
   const started = Date.now();
   const phaseSeconds = { index: 0, engine: 0, plugins: 0 };
+  const phases = {};
+  const finishPhase = (name, phaseStarted) => {
+    const ms = Date.now() - phaseStarted;
+    phases[name] = ms;
+    if (process.env.PG_TIMING === '1') process.stderr.write(`pg timing ${name} ${ms} ms\n`);
+    return ms;
+  };
   try {
     const config = options.config ?? readGraphConfig(root);
     const baseChoice = baseFor(root, {
@@ -77,7 +85,7 @@ export async function runCheck(options = {}) {
       const refreshed = await adapter.refresh();
       indexSeconds = Math.round((refreshed.durationMs ?? 0) / 100) / 10;
     }
-    phaseSeconds.index = Math.round((Date.now() - started) / 100) / 10;
+    phaseSeconds.index = Math.round(finishPhase('index', started) / 100) / 10;
     const engineStarted = Date.now();
     const symbols = options.symbols ?? await adapter.symbolsInFiles(diff.changedFiles);
     const source = options.source ?? new Map(diff.changedFiles.map((path) => [
@@ -94,7 +102,9 @@ export async function runCheck(options = {}) {
       .map((node) => [node.anchor, node])).values()];
     const internal = surfaced.filter((node) => !node.surface);
     for (const path of diff.removedFiles) surface.push({ anchor: path, filePath: path, kind: 'File', change: 'removed', surface: true });
+    finishPhase('surface', engineStarted);
 
+    const planStarted = Date.now();
     let activePlan = null;
     if (!options.plan && !options.planId) {
       activePlan = readJsonIfPresent(join(root, '.graph', 'out', 'active-plan.json'), null);
@@ -148,9 +158,12 @@ export async function runCheck(options = {}) {
           writeFileSync(join(outDir, `step-${effectiveStep}.check.json`), `${JSON.stringify(result, null, 2)}\n`);
         }
       }
-      return recordCheck(root, result, options, started);
+      finishPhase('report', planStarted);
+      return recordCheck(root, result, options, started, phases);
     }
     const planResult = comparePlan(surface, plan, effectiveStep, [...surface, ...internal]);
+    finishPhase('plan', planStarted);
+    const twinsStarted = Date.now();
     const twins = options.twins ?? readJsonIfPresent(join(root, '.graph', 'twins.json'), { groups: [], distinct: [] });
     const changedAnchors = new Set(surfaced.map((node) => node.anchor));
     const twinResult = await compareTwins(twins, changedAnchors, (anchor) => adapter.resolveAnchor(anchor));
@@ -158,6 +171,7 @@ export async function runCheck(options = {}) {
     for (const group of twins.groups ?? []) {
       for (const anchor of group.members ?? []) twinIdsByAnchor.set(anchor, group.id);
     }
+    finishPhase('twins', twinsStarted);
     const changedInternalTwins = internal
       .filter((node) => twinIdsByAnchor.has(node.anchor))
       .map((node) => ({ anchor: node.anchor, change: node.change, twinId: twinIdsByAnchor.get(node.anchor) }));
@@ -167,12 +181,15 @@ export async function runCheck(options = {}) {
     const reuse = [...new Set(selectedSteps.flatMap((item) => item.reuse ?? []))];
     let duplicateItems = [];
     let dismissed = 0;
+    const duplicateStarted = Date.now();
     if (changed.some((symbol) => (symbol.kind === 'Function' || symbol.kind === 'Method') && symbol.change === 'added') &&
       typeof adapter.allSymbols === 'function') {
       duplicateItems = findDuplicates(changed, await adapter.allSymbols({ duplicate: true }), config, twins, { reuse });
       dismissed = duplicateItems.dismissed ?? 0;
       if (engine === 'local' && adapter.indexStats) indexSummary = adapter.indexStats;
     }
+    finishPhase('duplicates', duplicateStarted);
+    const graphStarted = Date.now();
     const graph = options.graph ?? (changed.some((node) => node.change === 'modified') && typeof adapter.projectGraph === 'function'
       ? await adapter.projectGraph({ focusAnchors: [...new Set([...surface, ...internal].map((node) => node.anchor))] })
       : { edges: [] });
@@ -187,6 +204,8 @@ export async function runCheck(options = {}) {
     for (const anchor of options.changedAnchors ?? []) changedSet.add(anchor);
     const completeSurface = new Set(completeSymbols.map((symbol) => surfaceNode(symbol, completeSource, config))
       .filter((node) => node.surface).map((node) => node.anchor));
+    finishPhase('graph', graphStarted);
+    const callersStarted = Date.now();
     const isSurfaceCaller = (anchor) => {
       const route = /^([A-Za-z]+)\s+/.test(anchor);
       if (route) return true;
@@ -220,6 +239,7 @@ export async function runCheck(options = {}) {
     };
     for (const node of [...surface, ...internal]) addCallers(node);
     phaseSeconds.engine = Math.round((Date.now() - engineStarted) / 100) / 10;
+    finishPhase('callers', callersStarted);
     const pluginsStarted = Date.now();
     const pluginReports = await runPlugins({
       root,
@@ -231,7 +251,7 @@ export async function runCheck(options = {}) {
       plan,
       step: effectiveStep,
     });
-    phaseSeconds.plugins = Math.round((Date.now() - pluginsStarted) / 100) / 10;
+    phaseSeconds.plugins = Math.round(finishPhase('plugins', pluginsStarted) / 100) / 10;
     const pluginWarnings = pluginReports.flatMap((report) => report.flowWarnings ?? []);
     const pluginInfos = pluginReports.flatMap((report) => report.flowInfos ?? []);
     const pluginLines = pluginReports.flatMap((report) => {
@@ -249,6 +269,7 @@ export async function runCheck(options = {}) {
       : planResult.exitCode === 1 || twinResult.exitCode === 1 || duplicateItems.length || pluginWarning || callerWarnings.length
         ? 1
         : pluginError ? 2 : 0;
+    const reportStarted = Date.now();
     const anchorTotal = (twins.groups ?? []).reduce((n, group) => n + (group.members ?? []).length, 0);
     const anchorResolved = anchorTotal - twinResult.violations.length;
     const result = {
@@ -292,7 +313,8 @@ export async function runCheck(options = {}) {
         writeFileSync(join(outDir, `step-${effectiveStep}.check.json`), `${JSON.stringify(result, null, 2)}\n`);
       }
     }
-    return recordCheck(root, result, options, started);
+    finishPhase('report', reportStarted);
+    return recordCheck(root, result, options, started, phases);
   } catch (error) {
     return recordCheck(root, {
       base: options.base ?? 'HEAD',
@@ -313,7 +335,7 @@ export async function runCheck(options = {}) {
       error: error instanceof Error ? error.message : String(error),
       summary: `check error: ${error instanceof Error ? error.message : String(error)}`,
       phaseSeconds,
-    }, options, started);
+    }, options, started, phases);
   }
 }
 
