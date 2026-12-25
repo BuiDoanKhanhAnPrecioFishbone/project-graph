@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -12,6 +13,7 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { detectStacks } from './init.mjs';
 import { hubPresetPath } from './presets.mjs';
 import {
@@ -53,9 +55,43 @@ function logPath(home) {
   return join(home, 'log.jsonl');
 }
 
-function readProjects(home) {
+// projects.json: { projects, aliases? }. A project holds one or more roots (`roots`; `root` is the first one, kept for
+// older readers). `commonDir` is the git common dir of its repository (null for a folder that is not a git repository);
+// roots of one repository (its worktrees) are one project. `aliases` maps a merged-away project id to its target.
+function readRecord(home) {
   const record = readJson(projectsPath(home), { projects: [] });
-  return Array.isArray(record.projects) ? record.projects : [];
+  const aliases = record.aliases && typeof record.aliases === 'object' && !Array.isArray(record.aliases) ? record.aliases : {};
+  return { projects: Array.isArray(record.projects) ? record.projects : [], aliases };
+}
+
+function readProjects(home) {
+  return readRecord(home).projects;
+}
+
+function writeProjects(home, projects, aliases = readRecord(home).aliases) {
+  atomicWrite(projectsPath(home), Object.keys(aliases).length ? { projects, aliases } : { projects });
+}
+
+export function projectRoots(project) {
+  const roots = Array.isArray(project.roots) && project.roots.length ? project.roots : [project.root];
+  return [...new Set(roots.filter(Boolean).map((root) => resolve(root)))];
+}
+
+// The git common dir of the repository a root belongs to: the same for a repository and all its worktrees. Null when the
+// folder is not in a git repository.
+export function gitCommonDir(root) {
+  const result = spawnSync('git', ['-C', resolve(root), 'rev-parse', '--git-common-dir'], {
+    encoding: 'utf8', windowsHide: true,
+  });
+  if (result.error || result.status !== 0) return null;
+  const value = String(result.stdout ?? '').trim();
+  if (!value) return null;
+  const absolute = resolve(resolve(root), value);
+  try {
+    return realpathSync.native(absolute);
+  } catch {
+    return absolute;
+  }
 }
 
 function readGraphProject(root) {
@@ -66,8 +102,12 @@ function readGraphProject(root) {
 
 export function projectIdFor(root, projects = null) {
   const resolvedRoot = resolve(root);
-  const existing = (projects ?? readProjects(hubRoot())).find((project) => resolve(project.root) === resolvedRoot);
-  return existing?.id ?? readGraphProject(resolvedRoot) ?? basename(resolvedRoot);
+  const list = projects ?? readProjects(hubRoot());
+  const existing = list.find((project) => projectRoots(project).includes(resolvedRoot));
+  if (existing) return existing.id;
+  const commonDir = gitCommonDir(resolvedRoot);
+  const sibling = commonDir ? list.find((project) => project.commonDir === commonDir) : null;
+  return sibling?.id ?? readGraphProject(resolvedRoot) ?? basename(resolvedRoot);
 }
 
 function stackIds(stacks = []) {
@@ -86,18 +126,34 @@ function stacksAreStale(project, now = Date.now()) {
   return !Number.isFinite(lastSeen) || now - lastSeen >= STACK_REFRESH_MS;
 }
 
+// A root of a repository that already has a project joins that project (one project per repository). A root in a
+// folder that is not a git repository is a project of its own.
 export function registerProject({ root = process.cwd(), id = null, stacks = null } = {}) {
   const home = hubRoot();
   const resolvedRoot = resolve(root);
-  const projects = readProjects(home);
-  const existing = projects.find((project) => resolve(project.root) === resolvedRoot);
+  const { projects, aliases } = readRecord(home);
+  const existing = projects.find((project) => projectRoots(project).includes(resolvedRoot));
   const now = new Date().toISOString();
   if (existing) {
     if (stackIds(stacks).length || stacksAreStale(existing)) {
       existing.stacks = stacksFor(resolvedRoot, stacks);
     }
-    atomicWrite(projectsPath(home), { projects });
+    writeProjects(home, projects, aliases);
     return existing;
+  }
+
+  // Projects written before commonDir was stored get it once, here, when a new root is registered.
+  for (const project of projects) {
+    if (!('commonDir' in project)) project.commonDir = gitCommonDir(projectRoots(project)[0]);
+  }
+  const commonDir = gitCommonDir(resolvedRoot);
+  const sibling = commonDir ? projects.find((project) => project.commonDir === commonDir) : null;
+  if (sibling) {
+    sibling.roots = [...projectRoots(sibling), resolvedRoot];
+    sibling.root = sibling.roots[0];
+    if (!sibling.stacks?.length) sibling.stacks = stacksFor(resolvedRoot, stacks);
+    writeProjects(home, projects, aliases);
+    return sibling;
   }
 
   const requested = id?.trim() || readGraphProject(resolvedRoot) || basename(resolvedRoot);
@@ -107,18 +163,22 @@ export function registerProject({ root = process.cwd(), id = null, stacks = null
   const project = {
     id: candidate,
     root: resolvedRoot,
+    roots: [resolvedRoot],
+    commonDir,
     stacks: stacksFor(resolvedRoot, stacks),
     registeredAt: now,
     lastSeenAt: now,
   };
-  atomicWrite(projectsPath(home), { projects: [...projects, project] });
+  const nextAliases = { ...aliases };
+  delete nextAliases[candidate];
+  writeProjects(home, [...projects, project], nextAliases);
   return project;
 }
 
 function touchProject(home, root, id, stacks = []) {
   const resolvedRoot = resolve(root);
   const projects = readProjects(home);
-  const existing = projects.find((project) => resolve(project.root) === resolvedRoot);
+  const existing = projects.find((project) => projectRoots(project).includes(resolvedRoot));
   if (!existing) {
     registerProject({ root, id, stacks });
     return;
@@ -130,7 +190,7 @@ function touchProject(home, root, id, stacks = []) {
   existing.lastSeenAt = new Date().toISOString();
   if (stackIds(stacks).length) existing.stacks = stackIds(stacks);
   else if (refreshStacks) existing.stacks = stacksFor(resolvedRoot, stacks);
-  atomicWrite(projectsPath(home), { projects });
+  writeProjects(home, projects);
 }
 
 function rotateLog(home, maxBytes) {
@@ -177,19 +237,54 @@ function isUnder(root, parent) {
     (childRelative !== '..' && !childRelative.startsWith(`..${sep}`) && !isAbsolute(childRelative));
 }
 
+// A project whose roots are all missing or under the OS temp folder is removed. A project with some such roots loses
+// those roots only; they are reported in `trimmed`.
 export function pruneProjects({
   home = hubRoot(),
   dryRun = false,
   tempRoot = tmpdir(),
 } = {}) {
-  const projects = readProjects(home);
-  const removed = projects.filter((project) =>
-    !existsSync(project.root) || isUnder(project.root, tempRoot));
-  if (!dryRun && removed.length) {
-    const removedIds = new Set(removed.map((project) => project.id));
-    atomicWrite(projectsPath(home), { projects: projects.filter((project) => !removedIds.has(project.id)) });
+  const { projects, aliases } = readRecord(home);
+  const prunable = (root) => !existsSync(root) || isUnder(root, tempRoot);
+  const removed = [];
+  const trimmed = [];
+  const remaining = [];
+  for (const project of projects) {
+    const roots = projectRoots(project);
+    const gone = roots.filter(prunable);
+    if (!gone.length) {
+      remaining.push(project);
+    } else if (gone.length === roots.length) {
+      removed.push(project);
+    } else {
+      const kept = roots.filter((root) => !gone.includes(root));
+      trimmed.push({ project, roots: gone });
+      remaining.push({ ...project, roots: kept, root: kept[0] });
+    }
   }
-  return { removed, remaining: projects.filter((project) => !removed.includes(project)) };
+  if (!dryRun && (removed.length || trimmed.length)) writeProjects(home, remaining, aliases);
+  return { removed, trimmed, remaining };
+}
+
+// `pg hub merge <from> <into>`: every root of `from` moves to `into`, and `from` is removed. Log lines that name `from`
+// without a root count under `into` from now on (aliases); lines with a root count by their root anyway.
+export function mergeProjects(from, into, home = hubRoot()) {
+  if (!from || !into) throw new Error('hub merge requires <from> and <into>');
+  if (from === into) throw new Error(`hub merge: ${from} is already ${into}`);
+  const { projects, aliases } = readRecord(home);
+  const source = projects.find((project) => project.id === from);
+  const target = projects.find((project) => project.id === into);
+  if (!source) throw new Error(`Unknown project: ${from}`);
+  if (!target) throw new Error(`Unknown project: ${into}`);
+  const moved = projectRoots(source).filter((root) => !projectRoots(target).includes(root));
+  target.roots = [...projectRoots(target), ...moved];
+  target.root = target.roots[0];
+  if (!target.commonDir && source.commonDir) target.commonDir = source.commonDir;
+  if (!target.stacks?.length && source.stacks?.length) target.stacks = source.stacks;
+  const nextAliases = Object.fromEntries(Object.entries(aliases).map(([key, value]) => [key, value === from ? into : value]));
+  nextAliases[from] = into;
+  writeProjects(home, projects.filter((project) => project.id !== from), nextAliases);
+  return { from, into, moved };
 }
 
 export function readHubSolutions(home = hubRoot()) {
@@ -255,10 +350,10 @@ export function promoteSolution({ root = process.cwd(), id, as = null } = {}) {
 }
 
 export function forgetProject(id, home = hubRoot()) {
-  const projects = readProjects(home);
+  const { projects, aliases } = readRecord(home);
   const next = projects.filter((project) => project.id !== id);
   if (next.length === projects.length) throw new Error(`Unknown project: ${id}`);
-  atomicWrite(projectsPath(home), { projects: next });
+  writeProjects(home, next, aliases);
 }
 
 function genericPresetEntry(entry) {
@@ -325,8 +420,9 @@ export function learnPreset({ root = process.cwd() } = {}) {
 }
 
 function formatProject(project) {
-  const missing = existsSync(project.root) ? '' : ' · missing';
-  return `${project.id} · ${project.root} · ${project.stacks?.join(',') || 'none'} · ${project.lastSeenAt ?? 'n/a'}${missing}`;
+  const roots = projectRoots(project);
+  const missing = roots.some((root) => !existsSync(root)) ? ' · missing' : '';
+  return `${project.id} · ${roots.join(' + ')} · ${project.stacks?.join(',') || 'none'} · ${project.lastSeenAt ?? 'n/a'}${missing}`;
 }
 
 function formatSolution(solution) {
@@ -365,14 +461,16 @@ function readHubLogs(home) {
 // Log lines with the current project name. With visibleOnly, lines whose root `pg hub prune` would remove
 // (missing, or under the OS temp folder) are left out and counted in `omitted`.
 export function visibleLines(home, { visibleOnly = false } = {}) {
-  const projects = readProjects(home);
-  const byRoot = new Map(projects.map((project) => [resolve(project.root), project]));
+  const { projects, aliases } = readRecord(home);
+  const byRoot = new Map(projects.flatMap((project) => projectRoots(project).map((root) => [root, project])));
   const byId = new Map(projects.map((project) => [project.id, project]));
   const lines = [];
   const omittedRoots = new Set();
   let omittedLines = 0;
   for (const entry of readHubLogs(home)) {
-    const registered = entry.root ? byRoot.get(resolve(entry.root)) : byId.get(entry.project);
+    const registered = entry.root
+      ? byRoot.get(resolve(entry.root))
+      : byId.get(aliases[entry.project] ?? entry.project);
     const root = entry.root ?? registered?.root ?? null;
     if (visibleOnly && root && (!existsSync(root) || isUnder(root, tmpdir()))) {
       omittedLines++;
@@ -450,13 +548,22 @@ export function hubMain(argv = process.argv.slice(2)) {
     forgetProject(args[0]);
     return 0;
   }
+  if (action === 'merge') {
+    const result = mergeProjects(args[0], args[1]);
+    process.stdout.write(`merged ${result.from} into ${result.into} (${result.moved.length} roots moved)\n`);
+    for (const root of result.moved) process.stdout.write(`  ${root}\n`);
+    return 0;
+  }
   if (action === 'prune') {
     const dryRun = args.includes('--dry-run');
     const result = pruneProjects({ dryRun });
     for (const project of result.removed) {
       process.stdout.write(`${dryRun ? 'would remove' : 'removed'} ${formatProject(project)}\n`);
     }
-    if (!result.removed.length) process.stdout.write('nothing to prune\n');
+    for (const { project, roots } of result.trimmed) {
+      for (const root of roots) process.stdout.write(`${dryRun ? 'would remove' : 'removed'} root ${root} from ${project.id}\n`);
+    }
+    if (!result.removed.length && !result.trimmed.length) process.stdout.write('nothing to prune\n');
     return 0;
   }
   if (action === 'promote') {

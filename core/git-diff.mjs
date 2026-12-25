@@ -14,7 +14,7 @@ export function parseUnifiedDiff(text, untracked = {}) {
     const header = line.match(/^diff --git a\/(.+?) b\/(.+)$/);
     if (header) {
       current = header[2] === '/dev/null' ? header[1] : header[2];
-      files.set(current, { path: current, added: [], deleted: [], newFile: false, removed: false });
+      files.set(current, { path: current, added: [], deleted: [], deletedBase: [], newFile: false, removed: false });
       continue;
     }
     if (!current) continue;
@@ -33,6 +33,7 @@ export function parseUnifiedDiff(text, untracked = {}) {
       newLine++;
     } else if (line.startsWith('-') && !line.startsWith('---')) {
       entry.deleted.push([newLine, newLine]);
+      entry.deletedBase.push([oldLine, oldLine]);
       oldLine++;
     } else if (line.startsWith(' ')) {
       oldLine++;
@@ -42,7 +43,7 @@ export function parseUnifiedDiff(text, untracked = {}) {
   for (const [path, content] of Object.entries(untracked)) {
     const lines = content.split(/\r?\n/);
     const count = content.endsWith('\n') ? lines.length - 1 : lines.length;
-    files.set(path, { path, added: count ? [[1, count]] : [], deleted: [], newFile: true, removed: false });
+    files.set(path, { path, added: count ? [[1, count]] : [], deleted: [], deletedBase: [], newFile: true, removed: false });
   }
   return {
     files,

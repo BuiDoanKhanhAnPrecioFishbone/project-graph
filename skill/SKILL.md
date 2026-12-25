@@ -35,6 +35,7 @@ original exit code and prints one warning.
 `pg hub warnings` lists each warning a check logged with its id, kind, outcome (resolved, dismissed, left, open) and
 first anchor; `pg hub mark <id> catch|false` records whether a warning found a real defect or was a false alarm. Agents do
 not mark: a person marks catches and false alarms.
+`pg hub merge <from> <into>` moves the roots of one project into another (a repository registered before its worktrees joined one project).
 `pg audit [--ref origin/main] [--since 7d]` checks the twins of a ref over a window on a clean checkout and lists any
 group whose members changed on one side only (exit 1); it does not change the repository it reads.
 

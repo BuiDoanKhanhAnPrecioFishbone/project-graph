@@ -34,7 +34,8 @@ function projectSource(root) {
   const projectsPath = join(dirname(presetHome()), 'projects.json');
   const record = readPreset(projectsPath);
   const resolved = resolve(root);
-  const project = record?.projects?.find((item) => resolve(item.root) === resolved);
+  const project = record?.projects?.find((item) => (item.roots?.length ? item.roots : [item.root])
+    .some((root) => resolve(root) === resolved));
   return project?.id || basename(resolved);
 }
 

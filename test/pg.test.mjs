@@ -55,6 +55,9 @@ import {
   appendHubLog,
   DEFAULT_LOG_ROTATE_BYTES,
   hubMain,
+  mergeProjects,
+  projectIdFor,
+  projectRoots,
   promoteSolution,
   pruneProjects,
   readHubSolutions,
@@ -196,8 +199,100 @@ test('pure deletion inside a symbol marks it modified', () => {
   const parsed = parseUnifiedDiff('diff --git a/a.ts b/a.ts\n@@ -5,2 +5,0 @@\n-old\n');
   const [symbol] = classifySymbols([
     { name: 'fn', kind: 'Function', filePath: 'a.ts', startLine: 3, endLine: 8 },
-  ], parsed.files);
+  ], parsed.files, [
+    { name: 'fn', kind: 'Function', filePath: 'a.ts', startLine: 3, endLine: 8 },
+  ]);
   assert.equal(symbol.change, 'modified');
+});
+
+// Base file (old numbering): a = 1-3, lines 4 and 5 are gaps, b = 6-8. The head symbols are given per case.
+const deletionBase = [
+  { name: 'a', kind: 'Function', filePath: 'a.ts', startLine: 1, endLine: 3 },
+  { name: 'b', kind: 'Function', filePath: 'a.ts', startLine: 6, endLine: 8 },
+];
+const deletionCase = (diff, headSymbols) => classifySymbols(
+  headSymbols,
+  parseUnifiedDiff(`diff --git a/a.ts b/a.ts\n${diff}`).files,
+  deletionBase,
+);
+
+test('deletion right after a function marks neither function', () => {
+  const result = deletionCase('@@ -4,1 +3,0 @@\n-// after-a\n', [
+    { name: 'a', kind: 'Function', filePath: 'a.ts', startLine: 1, endLine: 3 },
+    { name: 'b', kind: 'Function', filePath: 'a.ts', startLine: 5, endLine: 7 },
+  ]);
+  assert.deepEqual(result, []);
+});
+
+test('deletion right before a function marks neither function', () => {
+  const result = deletionCase('@@ -5,1 +4,0 @@\n-// before-b\n', [
+    { name: 'a', kind: 'Function', filePath: 'a.ts', startLine: 1, endLine: 3 },
+    { name: 'b', kind: 'Function', filePath: 'a.ts', startLine: 5, endLine: 7 },
+  ]);
+  assert.deepEqual(result, []);
+});
+
+test('deletion between two functions marks neither function', () => {
+  const result = deletionCase('@@ -4,2 +3,0 @@\n-// after-a\n-// before-b\n', [
+    { name: 'a', kind: 'Function', filePath: 'a.ts', startLine: 1, endLine: 3 },
+    { name: 'b', kind: 'Function', filePath: 'a.ts', startLine: 3, endLine: 5 },
+  ]);
+  assert.deepEqual(result, []);
+});
+
+test('deletion inside a function marks that function and only it', () => {
+  const result = deletionCase('@@ -2,1 +1,0 @@\n-  return 1;\n', [
+    { name: 'a', kind: 'Function', filePath: 'a.ts', startLine: 1, endLine: 2 },
+    { name: 'b', kind: 'Function', filePath: 'a.ts', startLine: 4, endLine: 6 },
+  ]);
+  assert.deepEqual(result.map((symbol) => [symbol.name, symbol.change]), [['a', 'modified']]);
+});
+
+test('an edit inside a function still marks it modified', () => {
+  const result = deletionCase('@@ -2,1 +2,1 @@\n-  return 1;\n+  return 3;\n', [
+    { name: 'a', kind: 'Function', filePath: 'a.ts', startLine: 1, endLine: 3 },
+    { name: 'b', kind: 'Function', filePath: 'a.ts', startLine: 6, endLine: 8 },
+  ]);
+  assert.deepEqual(result.map((symbol) => [symbol.name, symbol.change]), [['a', 'modified']]);
+});
+
+test('a deletion is attributed only with the base symbols; without them it marks nothing', () => {
+  const parsed = parseUnifiedDiff('diff --git a/a.ts b/a.ts\n@@ -2,1 +1,0 @@\n-  return 1;\n');
+  const result = classifySymbols([
+    { name: 'a', kind: 'Function', filePath: 'a.ts', startLine: 1, endLine: 2 },
+  ], parsed.files);
+  assert.deepEqual(result, []);
+});
+
+test('a deletion inside one route does not mark another route on the same path with a different method', () => {
+  const base = [
+    { name: '/items/{id}', kind: 'Route', method: 'GET', filePath: 'C.cs', startLine: 3, endLine: 5 },
+    { name: '/items/{id}', kind: 'Route', method: 'PUT', filePath: 'C.cs', startLine: 7, endLine: 9 },
+  ];
+  const head = base.map((route) => ({ ...route, endLine: route.endLine - (route.method === 'PUT' ? 1 : 0) }));
+  // old line 8 (inside the PUT action) deleted
+  const result = classifySymbols(head, parseUnifiedDiff('diff --git a/C.cs b/C.cs\n@@ -8,1 +7,0 @@\n-  return Ok();\n').files, base);
+  assert.deepEqual(result.map((symbol) => [symbol.method, symbol.change]), [['PUT', 'modified']]);
+});
+
+test('a deleted line between two members marks the class; one inside a member marks only the member', () => {
+  const base = [
+    { name: 'Widget', kind: 'Class', filePath: 'W.cs', startLine: 1, endLine: 9 },
+    { name: 'Run', kind: 'Method', className: 'Widget', filePath: 'W.cs', startLine: 3, endLine: 4 },
+    { name: 'Stop', kind: 'Method', className: 'Widget', filePath: 'W.cs', startLine: 6, endLine: 7 },
+  ];
+  const head = [
+    { name: 'Widget', kind: 'Class', filePath: 'W.cs', startLine: 1, endLine: 8 },
+    { name: 'Run', kind: 'Method', className: 'Widget', filePath: 'W.cs', startLine: 3, endLine: 4 },
+    { name: 'Stop', kind: 'Method', className: 'Widget', filePath: 'W.cs', startLine: 5, endLine: 6 },
+  ];
+  // old line 5 (between Run and Stop) deleted
+  const between = classifySymbols(head, parseUnifiedDiff('diff --git a/W.cs b/W.cs\n@@ -5,1 +4,0 @@\n-  int x;\n').files, base);
+  assert.equal(between.some((symbol) => symbol.kind === 'Class'), true);
+  assert.equal(between.some((symbol) => symbol.kind === 'Method'), false);
+  // old line 3 inside Run's base range deleted
+  const inside = classifySymbols(head, parseUnifiedDiff('diff --git a/W.cs b/W.cs\n@@ -3,1 +2,0 @@\n-  void Run() {\n').files, base);
+  assert.equal(inside.some((symbol) => symbol.kind === 'Class'), false);
 });
 
 test('exported TS function is surface; non-exported is internal', () => {
@@ -1267,6 +1362,31 @@ test('cli: --root runs the diff in that directory', async () => {
   assert.equal(result.base, 'HEAD');
   assert.equal(result.surface.length > 0, true);
   await rm(root, { recursive: true, force: true });
+});
+
+test('check: a tracked code file deleted without git rm is a removed file, like a staged git rm', async () => {
+  for (const staged of [false, true]) {
+    const root = await mkdtemp(join(tmpdir(), 'graph-unstaged-delete-'));
+    try {
+      spawnSync('git', ['init', '-q'], { cwd: root });
+      spawnSync('git', ['config', 'user.email', 'test@example.com'], { cwd: root });
+      spawnSync('git', ['config', 'user.name', 'Test'], { cwd: root });
+      await mkdir(join(root, '.graph'), { recursive: true });
+      await writeFile(join(root, '.graph', 'graph.json'), JSON.stringify({ engine: 'local', codeExtensions: ['.ts'], exclude: [], pageGlobs: [], testGlobs: [] }));
+      await writeFile(join(root, 'old.ts'), 'export function old() { return 1; }\n');
+      await writeFile(join(root, 'keep.ts'), 'export function keep() { return 1; }\n');
+      spawnSync('git', ['add', '.'], { cwd: root });
+      spawnSync('git', ['commit', '-qm', 'base'], { cwd: root });
+      await rm(join(root, 'old.ts'));
+      if (staged) spawnSync('git', ['rm', '-q', 'old.ts'], { cwd: root });
+      const result = await runCheck({ root, base: 'HEAD' });
+      assert.equal(result.error, undefined, `staged=${staged}: ${result.error}`);
+      assert.notEqual(result.exitCode, 2, `staged=${staged}: ${result.summary}`);
+      assert.equal(result.surface.some((node) => node.anchor === 'old.ts' && node.change === 'removed'), true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
 });
 
 test('engine-local: allSymbols does not read files in dup.exclude', async () => {
@@ -4327,6 +4447,73 @@ test('hub: visible lines leave out temporary and missing roots, and say how many
   });
 });
 
+function gitRepo(root) {
+  for (const args of [['init', '-q'], ['config', 'user.email', 'test@example.invalid'], ['config', 'user.name', 'Test']]) {
+    assert.equal(spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true }).status, 0);
+  }
+}
+
+test('hub: two worktrees of one repository are one project; a second repository stays separate', async () => {
+  await withHub(async (home) => {
+    const base = await mkdtemp(join(tmpdir(), 'graph-hub-worktrees-'));
+    const repo = join(base, 'repo');
+    const worktree = join(base, 'repo-feature');
+    const other = join(base, 'other');
+    try {
+      await mkdir(repo);
+      gitRepo(repo);
+      await writeFile(join(repo, 'a.ts'), 'export const a = 1;\n');
+      for (const args of [['add', '.'], ['commit', '-qm', 'base'], ['worktree', 'add', '-q', worktree, '-b', 'feature']]) {
+        assert.equal(spawnSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true }).status, 0);
+      }
+      await mkdir(other);
+      gitRepo(other);
+      const first = registerProject({ root: repo, id: 'repo' });
+      const second = registerProject({ root: worktree, id: 'repo-feature' });
+      const separate = registerProject({ root: other, id: 'other' });
+      assert.equal(second.id, first.id);
+      assert.notEqual(separate.id, first.id);
+      const projects = JSON.parse(await readFile(join(home, 'projects.json'), 'utf8')).projects;
+      assert.equal(projects.length, 2);
+      const shared = projects.find((project) => project.id === first.id);
+      assert.deepEqual(projectRoots(shared), [resolve(repo), resolve(worktree)]);
+      assert.equal(projectIdFor(worktree), first.id);
+      assert.equal(projectIdFor(other), 'other');
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+});
+
+test('hub: a folder outside git is its own project, and merge moves roots and old lines to the target', async () => {
+  await withHub(async (home) => {
+    const first = await mkdtemp(join(tmpdir(), 'graph-hub-merge-a-'));
+    const second = await mkdtemp(join(tmpdir(), 'graph-hub-merge-b-'));
+    try {
+      const target = registerProject({ root: first, id: 'target' });
+      const source = registerProject({ root: second, id: 'source' });
+      assert.equal(target.id, 'target');
+      assert.equal(source.id, 'source');
+      const at = '2026-12-25T10:00:00.000Z';
+      await writeFile(join(home, 'log.jsonl'), [
+        { at, project: 'source', root: resolve(second), cmd: 'check', exit: 0, ms: 10, counts: { surface: 1 } },
+        { at, project: 'source', cmd: 'mark', id: 'abcd1234', verdict: 'catch' },
+      ].map((line) => JSON.stringify(line)).join('\n') + '\n');
+      const result = await quietly(() => hubMain(['merge', 'source', 'target']));
+      assert.equal(result.value, 0, result.text);
+      assert.match(result.text, /merged source into target \(1 roots moved\)/);
+      const projects = JSON.parse(await readFile(join(home, 'projects.json'), 'utf8')).projects;
+      assert.deepEqual(projects.map((project) => project.id), ['target']);
+      assert.deepEqual(projectRoots(projects[0]), [resolve(first), resolve(second)]);
+      assert.deepEqual(visibleLines(home).lines.map((entry) => entry.project), ['target', 'target']);
+      assert.throws(() => mergeProjects('source', 'target', home), /Unknown project: source/);
+    } finally {
+      await rm(first, { recursive: true, force: true });
+      await rm(second, { recursive: true, force: true });
+    }
+  });
+});
+
 test('hub report: markdown per project and in total; n/a when nothing is closed; no raw JSON', () => {
   const now = Date.parse('2026-12-25T12:00:00.000Z');
   const warning = warningRecord('dup a.ts#f ~ b.ts#g (body 0.80)');
@@ -4939,8 +5126,8 @@ test('check: a symbol removed from a kept file matches a planned remove (T-0214)
   const f = await graphFixture({ source: 'export function keep() { return 1; }\nexport function gone() { return 2; }\n' });
   try {
     await writeFile(join(f.root, 'src.ts'), 'export function keep() { return 1; }\n');
-    // The deleted last line also marks keep as modified (the same as on main), so the plan names it too.
-    await planFixture(f, { delta: { add: [], modify: ['src.ts#keep'], remove: ['src.ts#gone'] } });
+    // The deleted line sits after keep, so it does not mark keep modified (T-0215 fix 1): the plan names only gone.
+    await planFixture(f, { delta: { add: [], modify: [], remove: ['src.ts#gone'] } });
     const result = await runCheck({ root: f.root, planId: 'p', step: 1 });
     const node = result.surface.find((item) => item.anchor === 'src.ts#gone');
     assert.equal(node?.change, 'removed');

@@ -24,25 +24,32 @@ export function hubWarningsOf(result) {
   return hubWarnings.get(result) ?? { dismissed: [] };
 }
 
-// Symbols deleted from files that still exist: every symbol of a changed code file at the base that has no node with
-// the same anchor at the head. They are surface nodes with change 'removed', so a plan's delta.remove anchor can match
-// them. A symbol can only leave a file by deleting its lines, so only files with a deleted hunk are read at the base.
-// Test files and new files are skipped (a new file has no base); removed files keep their File node only.
-export async function removedSymbolNodes({ adapter, base, diff, headSymbols, headSource, config }) {
+// Base symbols of the changed code files that have a deleted hunk (new files and test files are skipped). Read once per
+// check: classifySymbols attributes deleted lines to symbols with them, and removedSymbolNodes finds the symbols that
+// left a kept file. A symbol can only leave a file by deleting its lines, so only these files are read at the base.
+export async function deletionBaseSymbols({ adapter, base, diff, config }) {
   const paths = diff.changedFiles.filter((path) => {
     const file = diff.files?.get(path);
     return !file?.newFile && (!file || file.deleted.length > 0) && !matchesGlob(path, config.testGlobs ?? []);
   });
-  if (!paths.length || typeof adapter.baseSymbols !== 'function') return [];
-  const atBase = await adapter.baseSymbols(paths, base);
-  const pathSet = new Set(paths);
+  if (!paths.length || typeof adapter.baseSymbols !== 'function') return { paths: [], symbols: [], sources: new Map() };
+  return { paths, ...(await adapter.baseSymbols(paths, base)) };
+}
+
+// Symbols deleted from files that still exist: every symbol of a changed code file at the base that has no node with
+// the same anchor at the head. They are surface nodes with change 'removed', so a plan's delta.remove anchor can match
+// them. Test files and new files are skipped (a new file has no base); removed files keep their File node only.
+export async function removedSymbolNodes({ adapter, base, diff, headSymbols, headSource, config, atBase = null }) {
+  const deletions = atBase ?? await deletionBaseSymbols({ adapter, base, diff, config });
+  if (!deletions.paths.length) return [];
+  const pathSet = new Set(deletions.paths);
   const headAnchors = new Set(headSymbols
     .filter((symbol) => pathSet.has(symbol.filePath))
     .map((symbol) => surfaceNode(symbol, headSource, config).anchor));
   const removed = new Map();
-  for (const symbol of atBase.symbols) {
+  for (const symbol of deletions.symbols) {
     if (!pathSet.has(symbol.filePath)) continue;
-    const node = surfaceNode(symbol, atBase.sources, config);
+    const node = surfaceNode(symbol, deletions.sources, config);
     if (headAnchors.has(node.anchor) || removed.has(node.anchor)) continue;
     removed.set(node.anchor, { ...node, surface: true, change: 'removed' });
   }
@@ -142,7 +149,8 @@ export async function runCheck(options = {}) {
     const source = options.source ?? new Map(diff.changedFiles.map((path) => [
       path, existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : '',
     ]));
-    const changed = classifySymbols(symbols, diff.files);
+    const deletions = await deletionBaseSymbols({ adapter, base: baseChoice.base, diff, config });
+    const changed = classifySymbols(symbols, diff.files, deletions.symbols);
     const surfaced = changed.map((symbol) => surfaceNode(symbol, source, config));
     const routeHandlers = new Set(surfaced
       .filter((node) => node.kind === 'Route')
@@ -154,7 +162,7 @@ export async function runCheck(options = {}) {
     const internal = surfaced.filter((node) => !node.surface);
     for (const path of diff.removedFiles) surface.push({ anchor: path, filePath: path, kind: 'File', change: 'removed', surface: true });
     const removedNodes = await removedSymbolNodes({
-      adapter, base: baseChoice.base, diff, headSymbols: symbols, headSource: source, config,
+      adapter, base: baseChoice.base, diff, headSymbols: symbols, headSource: source, config, atBase: deletions,
     });
     for (const node of removedNodes) surface.push(node);
     finishPhase('surface', engineStarted);

@@ -33,7 +33,10 @@ function gitFiles(root, config) {
     encoding: 'utf8', windowsHide: true,
   });
   if (result.status !== 0) return walkNonRepository(root, root, [], config).sort();
+  // `git ls-files --cached` also lists a tracked file deleted from the working tree but not staged. Such a file is a
+  // removed file (diffed as one, like a staged `git rm`), so it is not read here.
   return result.stdout.split(/\r?\n/).filter(Boolean)
+    .filter((rel) => existsSync(join(root, ...rel.split('/'))))
     .filter((rel) => (config.codeExtensions ?? CODE_EXTENSIONS).includes(extname(rel)))
     .filter((rel) => !matchesGlob(rel, config.exclude ?? []))
     .sort();
@@ -45,6 +48,7 @@ function gitFunctionJsonFiles(root) {
   });
   if (result.status !== 0) return [];
   return result.stdout.split(/\r?\n/).filter(Boolean)
+    .filter((rel) => existsSync(join(root, ...rel.split('/'))))
     .filter((rel) => basename(rel) === 'function.json')
     .sort();
 }
