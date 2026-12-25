@@ -2,7 +2,7 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { createLocalEngine } from './engine-local.mjs';
@@ -203,6 +203,19 @@ function prediction(planned, actual, matches = (left, right) => left === right) 
   };
 }
 
+// Why an add or modify anchor can never match a check node, or null. Test files are not graph nodes, and a file whose
+// extension is not a code extension is never indexed. Route anchors ("GET /x") are not files and are not checked here.
+export function unresolvableReason(anchor, config = {}) {
+  if (/^[A-Za-z]+\s+/.test(anchor)) return null;
+  const file = anchor.split('#', 1)[0];
+  if (matchesGlob(file, config.testGlobs ?? [])) return 'test file, not a graph node';
+  const extension = extname(file);
+  if (!(config.codeExtensions ?? []).includes(extension)) {
+    return `${extension || 'no extension'} is not a code extension`;
+  }
+  return null;
+}
+
 export async function impact(root, id, stepNumber, json = false, base = 'HEAD', rebase = false) {
   const started = Date.now();
   const plan = readPlan(root, id);
@@ -249,6 +262,10 @@ export async function impact(root, id, stepNumber, json = false, base = 'HEAD', 
     ? JSON.parse(readFileSync(join(root, '.graph', 'twins.json'), 'utf8')) : { groups: [] };
   const twins = [];
   const warnings = [];
+  for (const anchor of [...anchors.add, ...anchors.modify]) {
+    const reason = unresolvableReason(anchor, config);
+    if (reason) warnings.push(`anchor can never resolve: ${anchor} (${reason})`);
+  }
   for (const group of twinData.groups ?? []) {
     const changed = (group.members ?? []).filter((anchor) => plannedSet.has(anchor));
     if (!changed.length) continue;

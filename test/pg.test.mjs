@@ -4934,3 +4934,122 @@ test('index cache: a cache file rewritten by another process is read again', () 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('check: a symbol removed from a kept file matches a planned remove (T-0214)', async () => {
+  const f = await graphFixture({ source: 'export function keep() { return 1; }\nexport function gone() { return 2; }\n' });
+  try {
+    await writeFile(join(f.root, 'src.ts'), 'export function keep() { return 1; }\n');
+    // The deleted last line also marks keep as modified (the same as on main), so the plan names it too.
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#keep'], remove: ['src.ts#gone'] } });
+    const result = await runCheck({ root: f.root, planId: 'p', step: 1 });
+    const node = result.surface.find((item) => item.anchor === 'src.ts#gone');
+    assert.equal(node?.change, 'removed');
+    assert.equal(node?.surface, true);
+    assert.equal(result.planMissing.length, 0);
+    assert.equal(result.planActual.find((item) => item.anchor === 'src.ts#gone')?.status, 'planned');
+    assert.equal(result.surface.some((item) => item.anchor === 'src.ts#keep' && item.change === 'removed'), false);
+    assert.equal(result.exitCode, 0);
+  } finally { await closeFixture(f); }
+});
+
+test('check: a removed symbol with no plan is a NOT PLANNED removed node (T-0214)', async () => {
+  const f = await graphFixture({ source: 'export function keep() { return 1; }\nexport function gone() { return 2; }\n' });
+  try {
+    await writeFile(join(f.root, 'src.ts'), 'export function keep() { return 1; }\n');
+    const result = await runCheck({ root: f.root, base: 'HEAD' });
+    assert.ok(result.surface.some((item) => item.anchor === 'src.ts#gone' && item.change === 'removed'));
+    assert.match(result.summary, /- src\.ts#gone/);
+  } finally { await closeFixture(f); }
+});
+
+test('check: a removed file keeps its single File node and adds no symbol nodes (T-0214)', async () => {
+  const f = await graphFixture({
+    source: 'export function keep() { return 1; }\n',
+    extraFiles: { 'old.ts': 'export function oldOne() { return 1; }\n' },
+  });
+  try {
+    assert.equal(f.git(['rm', '-q', 'old.ts']).status, 0);
+    await planFixture(f, { delta: { add: [], modify: [], remove: ['old.ts'] } });
+    const result = await runCheck({ root: f.root, planId: 'p', step: 1 });
+    const removed = result.surface.filter((item) => item.change === 'removed');
+    assert.deepEqual(removed.map((item) => item.anchor), ['old.ts']);
+    assert.equal(result.planMissing.length, 0);
+  } finally { await closeFixture(f); }
+});
+
+test('check: a symbol that moves within a kept file is not reported removed (T-0214)', async () => {
+  const f = await graphFixture({ source: 'export function first() { return 1; }\nexport function second() { return 2; }\n' });
+  try {
+    await writeFile(join(f.root, 'src.ts'), 'export function second() { return 2; }\nexport function first() { return 1; }\n');
+    const result = await runCheck({ root: f.root, base: 'HEAD' });
+    assert.equal(result.surface.some((item) => item.change === 'removed'), false);
+  } finally { await closeFixture(f); }
+});
+
+test('check: base at HEAD with an uncommitted code change still runs (T-0214)', async () => {
+  const f = await graphFixture();
+  try {
+    await planFixture(f, { delta: { add: ['src.ts#newThing'], modify: [], remove: [] } });
+    assert.equal(await planMain(['impact', 'p', '--root', f.root]), 0);
+    await writeFile(join(f.root, 'src.ts'), 'export function target() { return 1; }\nexport function newThing() { return 3; }\n');
+    const result = await runCheck({ root: f.root, planId: 'p', step: 1 });
+    assert.notEqual(result.exitCode, 3);
+    assert.notEqual(result.summary, 'base is HEAD: nothing to check');
+    assert.equal(result.planMissing.length, 0);
+  } finally { await closeFixture(f); }
+});
+
+test('check: base at HEAD with a staged code change still runs (T-0214)', async () => {
+  const f = await graphFixture();
+  try {
+    await planFixture(f, { delta: { add: ['src.ts#newThing'], modify: [], remove: [] } });
+    assert.equal(await planMain(['impact', 'p', '--root', f.root]), 0);
+    await writeFile(join(f.root, 'src.ts'), 'export function target() { return 1; }\nexport function newThing() { return 3; }\n');
+    assert.equal(f.git(['add', 'src.ts']).status, 0);
+    const result = await runCheck({ root: f.root, planId: 'p', step: 1 });
+    assert.notEqual(result.exitCode, 3);
+    assert.notEqual(result.summary, 'base is HEAD: nothing to check');
+  } finally { await closeFixture(f); }
+});
+
+test('check: base at HEAD with an untracked new code file still runs (T-0214)', async () => {
+  const f = await graphFixture();
+  try {
+    await planFixture(f, { delta: { add: ['extra.ts#newThing'], modify: [], remove: [] } });
+    assert.equal(await planMain(['impact', 'p', '--root', f.root]), 0);
+    await writeFile(join(f.root, 'extra.ts'), 'export function newThing() { return 3; }\n');
+    const result = await runCheck({ root: f.root, planId: 'p', step: 1 });
+    assert.notEqual(result.exitCode, 3);
+    assert.notEqual(result.summary, 'base is HEAD: nothing to check');
+    assert.equal(result.planMissing.length, 0);
+  } finally { await closeFixture(f); }
+});
+
+test('plan impact: an add anchor in a test file warns that it can never resolve (T-0214)', async () => {
+  const f = await graphFixture({ testSource: 'export function existing() { return 1; }\n' });
+  try {
+    await planFixture(f, { delta: { add: ['tests/src.test.ts#sharedHelper tests'], modify: [], remove: [] } });
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'plan', 'impact', 'p', '--root', f.root], { encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /! anchor can never resolve: tests\/src\.test\.ts#sharedHelper tests \(test file, not a graph node\)/);
+  } finally { await closeFixture(f); }
+});
+
+test('plan impact: an add anchor with a non-code extension warns (T-0214)', async () => {
+  const f = await graphFixture();
+  try {
+    await writeFile(join(f.root, 'notes.md'), '# notes\n');
+    await planFixture(f, { delta: { add: ['notes.md#Overview'], modify: [], remove: [] } });
+    const result = spawnSync(process.execPath, [join(PRODUCT_ROOT, 'bin', 'pg.mjs'), 'plan', 'impact', 'p', '--root', f.root], { encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /! anchor can never resolve: notes\.md#Overview \(\.md is not a code extension\)/);
+  } finally { await closeFixture(f); }
+});
+
+test('plan impact: a modify anchor in a code file does not get the unresolvable warning (T-0214)', async () => {
+  const f = await graphFixture();
+  try {
+    await planFixture(f, { delta: { add: [], modify: ['src.ts#target'], remove: [] } });
+    assert.equal(await planMain(['impact', 'p', '--root', f.root]), 0);
+  } finally { await closeFixture(f); }
+});

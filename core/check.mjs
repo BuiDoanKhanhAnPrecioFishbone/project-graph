@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectDiff } from './git-diff.mjs';
-import { readGraphConfig, readJsonIfPresent } from './config.mjs';
+import { matchesGlob, readGraphConfig, readJsonIfPresent } from './config.mjs';
 import { classifySymbols, surfaceNode } from './delta.mjs';
 import { createLocalEngine } from './engine-local.mjs';
 import { findDuplicates, formatDuplicate } from './dups.mjs';
@@ -24,6 +24,37 @@ export function hubWarningsOf(result) {
   return hubWarnings.get(result) ?? { dismissed: [] };
 }
 
+// Symbols deleted from files that still exist: every symbol of a changed code file at the base that has no node with
+// the same anchor at the head. They are surface nodes with change 'removed', so a plan's delta.remove anchor can match
+// them. A symbol can only leave a file by deleting its lines, so only files with a deleted hunk are read at the base.
+// Test files and new files are skipped (a new file has no base); removed files keep their File node only.
+export async function removedSymbolNodes({ adapter, base, diff, headSymbols, headSource, config }) {
+  const paths = diff.changedFiles.filter((path) => {
+    const file = diff.files?.get(path);
+    return !file?.newFile && (!file || file.deleted.length > 0) && !matchesGlob(path, config.testGlobs ?? []);
+  });
+  if (!paths.length || typeof adapter.baseSymbols !== 'function') return [];
+  const atBase = await adapter.baseSymbols(paths, base);
+  const pathSet = new Set(paths);
+  const headAnchors = new Set(headSymbols
+    .filter((symbol) => pathSet.has(symbol.filePath))
+    .map((symbol) => surfaceNode(symbol, headSource, config).anchor));
+  const removed = new Map();
+  for (const symbol of atBase.symbols) {
+    if (!pathSet.has(symbol.filePath)) continue;
+    const node = surfaceNode(symbol, atBase.sources, config);
+    if (headAnchors.has(node.anchor) || removed.has(node.anchor)) continue;
+    removed.set(node.anchor, { ...node, surface: true, change: 'removed' });
+  }
+  return [...removed.values()];
+}
+
+
+// True when the working tree has a code change against HEAD: a tracked file changed (staged or not) or a new code file.
+function workingTreeChangedFromHead(root, config) {
+  const diff = collectDiff(root, 'HEAD', config);
+  return diff.changedFiles.length > 0 || diff.removedFiles.length > 0;
+}
 
 function recordCheck(root, result, options, started, phases = {}, dismissedTexts = []) {
   const counts = {
@@ -122,6 +153,10 @@ export async function runCheck(options = {}) {
       .map((node) => [node.anchor, node])).values()];
     const internal = surfaced.filter((node) => !node.surface);
     for (const path of diff.removedFiles) surface.push({ anchor: path, filePath: path, kind: 'File', change: 'removed', surface: true });
+    const removedNodes = await removedSymbolNodes({
+      adapter, base: baseChoice.base, diff, headSymbols: symbols, headSource: source, config,
+    });
+    for (const node of removedNodes) surface.push(node);
     finishPhase('surface', engineStarted);
 
     const planStarted = Date.now();
@@ -140,8 +175,10 @@ export async function runCheck(options = {}) {
     const hasPlannedAdds = (plan?.steps ?? [])
       .filter((item) => effectiveStep == null || Number(item.n) === Number(effectiveStep))
       .some((item) => (item.delta?.add ?? []).length > 0);
+    // The guard only means "nothing to check" when the working tree also has no code change against HEAD. Staged,
+    // unstaged and untracked code files are changes, so the check goes on and diffs them as usual.
     if (impactRecord?.step != null && Number(impactRecord.step) === Number(effectiveStep) &&
-      hasPlannedAdds && impactRecord.base === gitRef(root, 'HEAD')) {
+      hasPlannedAdds && impactRecord.base === gitRef(root, 'HEAD') && !workingTreeChangedFromHead(root, config)) {
       const result = {
         base: baseChoice.base,
         baseSource: baseChoice.source,

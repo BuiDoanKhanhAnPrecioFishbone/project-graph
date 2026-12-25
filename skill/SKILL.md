@@ -12,7 +12,7 @@ If `pg check` reports findings or a Stop-hook block appears, resolve only findin
 files your task changed. Findings on other plans or other code are reported, not fixed. Never change code outside the
 task to clear a warning.
 
-1. Write `.graph/plans/<id>/plan.json` with steps containing `delta.add`, `delta.modify`, `delta.remove`, and `reuse` anchors.
+1. Write `.graph/plans/<id>/plan.json` with steps containing `delta.add`, `delta.modify`, `delta.remove`, and `reuse` anchors. `delta.remove` takes symbol anchors too (`file#Name`), so a symbol deleted from a file that stays is matched by its anchor.
 2. Run `pg plan impact <id> --step N`. Read callers, flows, twins, duplicate hints, and similar names. If a similar symbol already does the job, reuse it and put it in `reuse`.
 3. Run `pg plan use <id> --step N`.
 4. Code one step.

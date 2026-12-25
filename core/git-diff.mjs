@@ -71,6 +71,34 @@ export function gitStdout(root, args) {
 }
 
 
+// The content of each path at a commit, read in one `git cat-file --batch` call. A path that does not exist at that
+// commit (new, renamed or unknown) maps to null.
+export function baseFileContents(root, base, paths) {
+  const contents = new Map();
+  if (!paths.length) return contents;
+  const input = paths.map((path) => `${base}:${path}\n`).join('');
+  const result = spawnSync('git', ['cat-file', '--batch'], {
+    cwd: root, input, windowsHide: true, maxBuffer: gitMaxBuffer(),
+  });
+  if (result.error || result.status !== 0) {
+    for (const path of paths) contents.set(path, null);
+    return contents;
+  }
+  const output = result.stdout;
+  let position = 0;
+  for (const path of paths) {
+    const end = output.indexOf(0x0a, position);
+    if (end < 0) { contents.set(path, null); continue; }
+    const header = output.toString('utf8', position, end).split(' ');
+    position = end + 1;
+    if (header.length !== 3 || header[1] !== 'blob') { contents.set(path, null); continue; }
+    const size = Number(header[2]);
+    contents.set(path, output.toString('utf8', position, position + size));
+    position += size + 1;
+  }
+  return contents;
+}
+
 export function collectDiff(root, base, config) {
   const raw = gitStdout(root, ['diff', '--unified=0', base, '--']);
   const untrackedPaths = gitStdout(root, ['ls-files', '--others', '--exclude-standard'])

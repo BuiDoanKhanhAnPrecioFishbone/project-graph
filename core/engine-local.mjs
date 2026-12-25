@@ -6,6 +6,7 @@ import { matchesGlob } from './config.mjs';
 import * as csharp from '../plugins/lang-csharp/index.mjs';
 import * as typescript from '../plugins/lang-ts/index.mjs';
 import { cacheSummary, indexFiles } from './index-cache.mjs';
+import { baseFileContents } from './git-diff.mjs';
 
 const DEFAULT_PLUGINS = [csharp, typescript];
 const CODE_EXTENSIONS = [...new Set(DEFAULT_PLUGINS.flatMap((plugin) => plugin.extensions))];
@@ -114,6 +115,22 @@ export function createLocalEngine({ root = process.cwd(), config = {}, plugins =
     async symbolsInFiles(files) {
       if (!files.every((file) => facts.has(file))) await index(files);
       return files.flatMap((file) => get(file));
+    },
+    // Symbols of the given code files as they were at a commit, parsed with the same plugins as the working tree. Read
+    // straight from git and parsed in memory: the index cache is not touched. Files missing at that commit are skipped.
+    async baseSymbols(files, base) {
+      const contents = baseFileContents(root, base, files);
+      const symbols = [];
+      const sources = new Map();
+      for (const [rel, raw] of contents) {
+        if (raw == null) continue;
+        const plugin = plugins.find((item) => item.extensions.includes(extname(rel)));
+        if (!plugin) continue;
+        const text = normalizeNewlines(raw);
+        sources.set(rel, text);
+        symbols.push(...plugin.symbols(rel, text, sanitizeFn));
+      }
+      return { symbols, sources };
     },
     // Every indexed function, for the duplicate scan and route anchors. Files in dup.exclude (generated code such as EF
     // migrations) and test files are not read at all: on the pilot migrations alone are more than half of the bytes.
